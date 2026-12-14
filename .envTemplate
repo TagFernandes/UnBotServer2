@@ -1,0 +1,53 @@
+JWT_SECRET_KEY=
+#Chave Sandbox token PAGSEGURO:
+#AUTH_TOKEN_PAGSEGURO=
+#Chave produção token PAGSEGURO:
+AUTH_TOKEN_PAGSEGURO=
+
+#### Validador local do SIGAA (opcional) ####
+#URL inicial do SIGAA (padrao: https://sigaa.unb.br/)
+#SIGAA_LOGIN_URL=https://sigaa.unb.br/
+
+#### PIX via PagBank (PagSeguro) ####
+#Nao ha chave nova: o PIX usa o MESMO AUTH_TOKEN_PAGSEGURO do cartao, acima.
+#URL que recebe as notificacoes de pagamento (opcional; este e o padrao)
+#PIX_NOTIFICATION_URL=https://api.unbot.com.br/webhook/pagbank
+#Validade do codigo PIX em segundos (opcional; padrao 3600 = 1h)
+#PIX_EXPIRACAO_SEGUNDOS=3600
+
+#### Banco de dados local (SQLite) ####
+#Caminho do arquivo SQLite para dados semestrais (saldos, tasks, pedidos, cupons) e cache de XPaths
+#SQLITE_PATH=./data/unbot.db
+#Tempo de cache local dos XPaths antes de consultar novamente o Firestore (opcional; padrao 86400 = 24h)
+#XPATH_TTL_SEGUNDOS=86400
+
+#### Firebase Admin SDK (Firestore) ####
+#Copie os 3 campos abaixo do arquivo JSON de Service Account gerado no Console do Firebase
+FIREBASE_PROJECT_ID=
+FIREBASE_CLIENT_EMAIL=
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+
+#### PIX via Stripe (principal ou fallback alternável pelo /admin em PIX_GATEWAY) ####
+# Aceita chave restrita (rk_live_... com permissão Write em PaymentIntents) ou sk_live_...
+#STRIPE_SECRET_KEY=
+# Signing secret do webhook cadastrado em https://api.unbot.com.br/webhook/stripe (whsec_...)
+#STRIPE_WEBHOOK_SECRET=
+
+#### Observabilidade (opcional; Loki e OpenTelemetry desligados por padrao) ####
+#LOKI_ENABLED=false
+#LOKI_URL=http://localhost:3100/loki/api/v1/push
+#OTEL_ENABLED=false
+#OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317
+#LOG_LEVEL=INFO
+
+#### CORS (origens autorizadas a acessar a API pública/cliente, separadas por vírgula) ####
+#O painel /admin funciona apenas em mesma origem (api.unbot.com.br), sem CORS cross-origin.
+#CORS_ORIGINS=https://unbot.com.br,https://www.unbot.com.br,http://localhost:5173
+
+#### Painel Administrativo (/admin) e Manutenção ####
+#Usuario admin (opcional; padrao: admin)
+ADMIN_USER=admin
+#Senha admin (obrigatoria para habilitar o login no painel /admin)
+ADMIN_PASSWORD=
+#Senha opcional exclusiva para o script CLI reset_Data.py (se omitida, usa ADMIN_PASSWORD)
+#RESET_PASSWORD=

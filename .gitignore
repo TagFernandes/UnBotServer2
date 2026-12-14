@@ -1,0 +1,28 @@
+# Ambiente virtual e cache Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Segredos e credenciais locais
+.env
+.env.*
+!.envTemplate
+*firebase-adminsdk*.json
+
+# Dados em execução, logs e bancos locais
+logs/
+*.log
+data/
+oferta.json
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Arquivos de sistema e editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

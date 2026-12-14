@@ -1,0 +1,50 @@
+# Valor em reais cobrado por unidade de bot / pacote
+BOT_VALUE=9.9
+
+# Versão atual do software cliente para verificação de atualização
+VERSION_SOFTWARE=2.0
+
+# Tempo de cooldown (em segundos) entre execuções do bot
+TIME_COOLDOWN=5
+
+# Quantidade inicial de bots que todo usuário recebe ao se cadastrar (e após reset)
+numeroDeBotsIniciais=1
+
+# Quantidade mínima de bots para o usuário ser considerado Premium
+LIMITE_BOTS_PREMIUM=100
+
+# Quantidade de bots creditada ao usuário ao adquirir o plano Premium via pagamento
+BOTS_PREMIUM=10000
+
+# Quantidade de bots creditada ao usuário ao atingir a meta de indicações
+indicacaoPremioBots=10000
+
+# Número de indicações necessárias para ganhar o prêmio de indicação
+INDICACOES=5
+
+# Tipo/versão de operação do bot (utilizado no endpoint /bot-version)
+TYPE_BOT_VERSION=1
+
+# Máximo de validações simultâneas de senha no SIGAA/CAS
+SIGAA_MAX_CONCORRENCIA=3
+
+# Tempo máximo (em segundos) aguardando vaga na fila de validação do SIGAA
+SIGAA_FILA_TIMEOUT=5
+
+# Timeout (em segundos) de leitura de cada requisição HTTP ao SIGAA/CAS
+SIGAA_HTTP_TIMEOUT=15
+
+# Modo de seleção de ano/semestre da oferta do SIGAA (AUTO ou MANUAL)
+OFERTA_MODO=AUTO
+
+# Ano da oferta quando OFERTA_MODO=MANUAL
+OFERTA_ANO=2026
+
+# Semestre da oferta quando OFERTA_MODO=MANUAL (1, 2 ou 4 para verão)
+OFERTA_SEMESTRE=4
+
+# Intervalo (em horas) entre coletas automáticas da oferta no SIGAA
+OFERTA_INTERVALO_HORAS=12
+
+# Gateway ativo para geração de novos pagamentos PIX (STRIPE ou PAGBANK)
+PIX_GATEWAY=PAGBANK

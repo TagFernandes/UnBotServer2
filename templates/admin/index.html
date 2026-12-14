@@ -1,0 +1,1552 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UnBot Admin</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="{{ url_for('static', filename='admin/admin.js') }}"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+    body { font-family: Inter, system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased" x-data="adminApp()" x-init="init()">
+
+  <!-- Toasts globais -->
+  <div class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <template x-for="t in toasts" :key="t.id">
+      <div
+        x-transition
+        class="pointer-events-auto px-4 py-3 rounded-lg shadow-xl border text-sm font-medium flex items-center justify-between gap-3"
+        :class="t.tipo === 'erro'
+          ? 'bg-rose-950/95 border-rose-700 text-rose-100'
+          : 'bg-emerald-950/95 border-emerald-700 text-emerald-100'"
+      >
+        <span x-text="t.mensagem"></span>
+        <button @click="toasts = toasts.filter(x => x.id !== t.id)" class="opacity-70 hover:opacity-100">&times;</button>
+      </div>
+    </template>
+  </div>
+
+  <!-- Loading inicial -->
+  <div x-show="verificandoSessao" class="min-h-screen flex items-center justify-center">
+    <div class="text-slate-400 text-sm flex items-center gap-3">
+      <svg class="animate-spin h-5 w-5 text-indigo-400" viewBox="0 0 24 24" fill="none">
+        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+      </svg>
+      Verificando sessão...
+    </div>
+  </div>
+
+  <!-- Tela de Login -->
+  <div x-cloak x-show="!verificandoSessao && !autenticado" class="min-h-screen flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl">
+      <div class="mb-6 text-center">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400 font-bold text-xl mb-3">
+          U
+        </div>
+        <h1 class="text-2xl font-bold tracking-tight">UnBot Admin</h1>
+        <p class="text-slate-400 text-sm mt-1">Painel de controle do servidor</p>
+      </div>
+
+      <form @submit.prevent="fazerLogin()" class="space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-300 uppercase tracking-wider mb-1.5">Usuário</label>
+          <input
+            type="text"
+            x-model="loginForm.username"
+            required
+            autocomplete="username"
+            class="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none text-sm"
+          />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-300 uppercase tracking-wider mb-1.5">Senha</label>
+          <input
+            type="password"
+            x-model="loginForm.password"
+            required
+            autocomplete="current-password"
+            class="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none text-sm"
+          />
+        </div>
+
+        <div x-show="loginErro" class="p-3 rounded-lg bg-rose-950/70 border border-rose-800 text-rose-200 text-xs" x-text="loginErro"></div>
+
+        <button
+          type="submit"
+          :disabled="loginCarregando"
+          class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 font-medium text-sm transition"
+        >
+          <span x-show="!loginCarregando">Entrar no Painel</span>
+          <span x-show="loginCarregando">Autenticando...</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Layout Principal Autenticado -->
+  <div x-cloak x-show="!verificandoSessao && autenticado" class="min-h-screen flex">
+
+    <!-- Overlay mobile -->
+    <div x-show="sidebarAberta" @click="sidebarAberta = false" class="fixed inset-0 bg-black/60 z-30 lg:hidden"></div>
+
+    <!-- Sidebar -->
+    <aside
+      class="fixed lg:static inset-y-0 left-0 z-40 w-64 bg-slate-900 border-r border-slate-800 flex flex-col transition-transform lg:translate-x-0"
+      :class="sidebarAberta ? 'translate-x-0' : '-translate-x-full'"
+    >
+      <div class="p-5 border-b border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white">U</div>
+          <div>
+            <div class="font-bold text-sm leading-tight">UnBot-Server2</div>
+            <div class="text-xs text-slate-400">Painel Admin</div>
+          </div>
+        </div>
+        <button @click="sidebarAberta = false" class="lg:hidden text-slate-400 hover:text-white">&times;</button>
+      </div>
+
+      <nav class="flex-1 p-3 space-y-1 overflow-y-auto text-sm">
+        <template x-for="item in [
+          { id: 'dashboard', label: 'Dashboard & Saúde' },
+          { id: 'diagnostico', label: 'Diagnóstico' },
+          { id: 'usuarios', label: 'Usuários & Saldos' },
+          { id: 'pedidos', label: 'Pedidos & PIX' },
+          { id: 'cupons', label: 'Cupons' },
+          { id: 'tasks', label: 'Tasks' },
+          { id: 'config', label: 'Config & XPaths' },
+          { id: 'oferta', label: 'Oferta (SIGAA)' },
+          { id: 'manutencao', label: 'Manutenção & Logs' }
+        ]" :key="item.id">
+          <button
+            @click="carregarAba(item.id)"
+            class="w-full text-left px-3.5 py-2.5 rounded-lg font-medium transition flex items-center justify-between"
+            :class="abaAtiva === item.id
+              ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30'
+              : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'"
+          >
+            <span x-text="item.label"></span>
+          </button>
+        </template>
+      </nav>
+
+      <div class="p-4 border-t border-slate-800 text-xs text-slate-400 flex items-center justify-between">
+        <div>
+          Logado como <span class="text-slate-200 font-medium" x-text="usuarioAdmin"></span>
+        </div>
+        <button @click="fazerLogout()" class="text-rose-400 hover:text-rose-300 font-medium">Sair</button>
+      </div>
+    </aside>
+
+    <!-- Conteúdo Principal -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Topbar Mobile -->
+      <header class="lg:hidden bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+        <button @click="sidebarAberta = true" class="px-2.5 py-1.5 rounded bg-slate-800 text-sm">Menu</button>
+        <span class="font-semibold text-sm">UnBot Admin</span>
+        <button @click="fazerLogout()" class="text-xs text-rose-400">Sair</button>
+      </header>
+
+      <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+
+        <!-- ==================== MÓDULO 1: DASHBOARD ==================== -->
+        <section x-show="abaAtiva === 'dashboard'" class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Dashboard & Saúde do Sistema</h2>
+              <p class="text-xs text-slate-400 mt-0.5" x-show="dashboard">
+                Atualizado em <span x-text="dashboard?.servidor?.hora_servidor"></span> (PID <span x-text="dashboard?.servidor?.pid"></span>)
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button
+                @click="carregarDashboard(true)"
+                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium"
+              >
+                Testar Firestore (1 leitura)
+              </button>
+              <button
+                @click="carregarDashboard(false)"
+                class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium"
+              >
+                Atualizar
+              </button>
+            </div>
+          </div>
+
+          <!-- KPI Cards -->
+          <div x-show="dashboard" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+              <div class="text-xs text-slate-400 uppercase tracking-wider">Usuários no Semestre</div>
+              <div class="text-3xl font-bold mt-2" x-text="dashboard?.usuarios?.total ?? 0"></div>
+              <div class="text-xs text-slate-400 mt-2 flex gap-3">
+                <span class="text-amber-400 font-medium">Premium: <span x-text="dashboard?.usuarios?.premium ?? 0"></span></span>
+                <span>Free: <span x-text="dashboard?.usuarios?.free ?? 0"></span></span>
+              </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+              <div class="text-xs text-slate-400 uppercase tracking-wider">Tasks Monitoradas</div>
+              <div class="text-3xl font-bold mt-2" x-text="dashboard?.tasks?.total ?? 0"></div>
+              <div class="text-xs text-slate-400 mt-2 flex gap-3">
+                <span class="text-emerald-400">Ativas: <span x-text="dashboard?.tasks?.ativas ?? 0"></span></span>
+                <span class="text-sky-400">Concluídas: <span x-text="dashboard?.tasks?.concluidas ?? 0"></span></span>
+              </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+              <div class="text-xs text-slate-400 uppercase tracking-wider">Receita Confirmada</div>
+              <div class="text-3xl font-bold mt-2 text-emerald-400" x-text="formatarMoeda(dashboard?.financeiro?.receita_total)"></div>
+              <div class="text-xs text-slate-400 mt-2 flex gap-3">
+                <span>PIX: <span x-text="formatarMoeda(dashboard?.financeiro?.receita_pix)"></span></span>
+                <span>Cartão: <span x-text="formatarMoeda(dashboard?.financeiro?.receita_card)"></span></span>
+              </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+              <div class="text-xs text-slate-400 uppercase tracking-wider">Conversão PIX & Cupons</div>
+              <div class="text-3xl font-bold mt-2"><span x-text="dashboard?.financeiro?.conversao_pix ?? 0"></span>%</div>
+              <div class="text-xs text-slate-400 mt-2 flex gap-3">
+                <span class="text-amber-300">Pendentes: <span x-text="dashboard?.financeiro?.pix_pendentes ?? 0"></span></span>
+                <span>Cupons ativos: <span x-text="dashboard?.cupons?.ativos ?? 0"></span></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Controle Rápido de Gateway PIX -->
+          <div x-show="dashboard" class="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2.5">
+                <h3 class="text-sm font-semibold">Gateway PIX Ativo</h3>
+                <span class="px-2 py-0.5 rounded text-[11px] font-semibold uppercase"
+                  :class="dashboard?.config_resumo?.pix_gateway === 'STRIPE'
+                    ? 'bg-indigo-950 text-indigo-300 border border-indigo-700/60'
+                    : 'bg-emerald-950 text-emerald-300 border border-emerald-700/60'"
+                  x-text="dashboard?.config_resumo?.pix_gateway || 'PAGBANK'"></span>
+              </div>
+              <p class="text-xs text-slate-400">
+                Alterna apenas novos pagamentos PIX em tempo real (sem reiniciar). PIX já abertos seguem sendo confirmados no gateway de origem e o cartão continua no PagBank.
+              </p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                @click="alternarGatewayPix('STRIPE')"
+                :disabled="pixGatewaySalvando || dashboard?.config_resumo?.pix_gateway === 'STRIPE' || dashboard?.saude?.stripe_key !== 'ok'"
+                class="px-3.5 py-2 rounded-lg text-xs font-semibold border transition disabled:opacity-45"
+                :class="dashboard?.config_resumo?.pix_gateway === 'STRIPE'
+                  ? 'bg-indigo-600 border-indigo-500 text-white'
+                  : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'"
+                :title="dashboard?.saude?.stripe_key !== 'ok' ? 'Configure STRIPE_SECRET_KEY no .env para ativar' : 'Usar Stripe como gateway PIX'"
+              >
+                Stripe (Principal)
+              </button>
+              <button
+                type="button"
+                @click="alternarGatewayPix('PAGBANK')"
+                :disabled="pixGatewaySalvando || dashboard?.config_resumo?.pix_gateway === 'PAGBANK' || dashboard?.saude?.pagbank_token !== 'ok'"
+                class="px-3.5 py-2 rounded-lg text-xs font-semibold border transition disabled:opacity-45"
+                :class="dashboard?.config_resumo?.pix_gateway === 'PAGBANK'
+                  ? 'bg-emerald-600 border-emerald-500 text-white'
+                  : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'"
+                :title="dashboard?.saude?.pagbank_token !== 'ok' ? 'Configure AUTH_TOKEN_PAGSEGURO no .env para ativar' : 'Usar PagBank como fallback PIX'"
+              >
+                PagBank (Fallback)
+              </button>
+            </div>
+          </div>
+
+          <!-- Saúde das Integrações -->
+          <div x-show="dashboard" class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <div class="flex items-center justify-between gap-2 mb-4">
+              <h3 class="text-sm font-semibold">Saúde das Integrações</h3>
+              <button
+                type="button"
+                @click="carregarAba('diagnostico')"
+                class="text-xs text-indigo-400 hover:text-indigo-300 font-medium"
+              >
+                Abrir diagnóstico completo &rarr;
+              </button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span class="text-slate-300">SQLite</span>
+                <span class="px-2 py-0.5 rounded font-medium"
+                  :class="dashboard?.saude?.sqlite === 'ok' ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'"
+                  x-text="dashboard?.saude?.sqlite"></span>
+              </div>
+              <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span class="text-slate-300">Firestore</span>
+                <span class="px-2 py-0.5 rounded font-medium"
+                  :class="dashboard?.saude?.firestore === 'ok'
+                    ? 'bg-emerald-950 text-emerald-300'
+                    : (dashboard?.saude?.firestore === 'nao_testado' ? 'bg-slate-800 text-slate-300' : 'bg-rose-950 text-rose-300')"
+                  x-text="dashboard?.saude?.firestore === 'nao_testado' ? 'sob demanda' : dashboard?.saude?.firestore"></span>
+              </div>
+              <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span class="text-slate-300">Token PagBank</span>
+                <span class="px-2 py-0.5 rounded font-medium"
+                  :class="dashboard?.saude?.pagbank_token === 'ok' ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'"
+                  x-text="dashboard?.saude?.pagbank_token"></span>
+              </div>
+              <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span class="text-slate-300">Stripe (Chave / Webhook)</span>
+                <div class="flex items-center gap-1.5">
+                  <span class="px-2 py-0.5 rounded font-medium"
+                    :class="dashboard?.saude?.stripe_key === 'ok' ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'"
+                    x-text="'key: ' + (dashboard?.saude?.stripe_key || 'ausente')"></span>
+                  <span class="px-2 py-0.5 rounded font-medium"
+                    :class="dashboard?.saude?.stripe_webhook === 'ok' ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'"
+                    x-text="'wh: ' + (dashboard?.saude?.stripe_webhook || 'ausente')"></span>
+                </div>
+              </div>
+              <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span class="text-slate-300">Oferta (SIGAA)</span>
+                <span class="text-slate-200">
+                  <span x-text="dashboard?.oferta?.total_disciplinas ?? 0"></span> disc.
+                  (<span x-text="dashboard?.oferta?.ano_efetivo"></span>.<span x-text="dashboard?.oferta?.semestre_efetivo"></span> · <span x-text="dashboard?.oferta?.idade_minutos ?? '-'"></span> min)
+                </span>
+              </div>
+              <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span class="text-slate-300">Thread PIX</span>
+                <span class="text-slate-200" x-text="dashboard?.thread_pix?.ultima_execucao ? (dashboard.thread_pix.ultima_execucao + ' (' + dashboard.thread_pix.idade_minutos + 'm)') : 'sem registro'"></span>
+              </div>
+              <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span class="text-slate-300">Versão Cliente / Bot</span>
+                <span class="text-slate-200">
+                  v<span x-text="dashboard?.config_resumo?.version_software"></span> / tipo <span x-text="dashboard?.config_resumo?.type_bot_version"></span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Gráfico e Top Disciplinas -->
+          <div x-show="dashboard" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+              <div class="flex items-center justify-between mb-4">
+                <h3 class="text-sm font-semibold">Distribuição de Pedidos</h3>
+                <span class="text-xs text-slate-400">Ticket médio: <strong class="text-slate-200" x-text="formatarMoeda(dashboard?.financeiro?.ticket_medio)"></strong></span>
+              </div>
+              <div class="h-60 relative">
+                <canvas id="chartPedidos"></canvas>
+              </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+              <h3 class="text-sm font-semibold mb-4">Top 10 Disciplinas Mais Monitoradas</h3>
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs text-left">
+                  <thead class="text-slate-400 border-b border-slate-800">
+                    <tr>
+                      <th class="py-2">Código</th>
+                      <th class="py-2">Disciplina</th>
+                      <th class="py-2 text-right">Tasks</th>
+                      <th class="py-2 text-right">Concluídas</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-800/70">
+                    <template x-for="d in (dashboard?.tasks?.top_disciplinas || [])" :key="d.codDisciplina">
+                      <tr>
+                        <td class="py-2 font-mono text-indigo-300" x-text="d.codDisciplina"></td>
+                        <td class="py-2 text-slate-300 truncate max-w-[200px]" x-text="d.nome || '-'"></td>
+                        <td class="py-2 text-right font-semibold" x-text="d.total"></td>
+                        <td class="py-2 text-right text-emerald-400" x-text="d.concluidas"></td>
+                      </tr>
+                    </template>
+                    <tr x-show="!(dashboard?.tasks?.top_disciplinas?.length)">
+                      <td colspan="4" class="py-6 text-center text-slate-500">Nenhuma task cadastrada neste semestre.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== MÓDULO 1.5: DIAGNÓSTICO ==================== -->
+        <section x-show="abaAtiva === 'diagnostico'" class="space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Diagnóstico &amp; Inicialização</h2>
+              <p class="text-xs text-slate-400 mt-0.5" x-show="diagnostico">
+                Modo:
+                <span class="text-slate-200 font-medium" x-text="diagnostico?.modo === 'online' ? 'Completo (Online)' : 'Local (0 leituras Firestore)'"></span>
+                · Executado em <span x-text="diagnostico?.executado_em"></span>
+                (<span x-text="diagnostico?.duracao_total_ms"></span> ms · PID <span x-text="diagnostico?.pid"></span>)
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                @click="carregarDiagnosticoLocal()"
+                :disabled="diagnosticoCarregando || diagnosticoOnlineCarregando"
+                class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 text-xs font-medium transition"
+              >
+                <span x-show="!diagnosticoCarregando">Atualizar (Local)</span>
+                <span x-show="diagnosticoCarregando">Verificando...</span>
+              </button>
+              <button
+                type="button"
+                @click="executarDiagnosticoOnline()"
+                :disabled="diagnosticoOnlineCarregando || diagnosticoCooldown > 0"
+                class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-semibold transition flex items-center gap-2"
+                title="Testa Firestore (1 leitura), PagBank, Stripe, SIGAA e Loki/OTel"
+              >
+                <svg x-show="diagnosticoOnlineCarregando" class="animate-spin h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                </svg>
+                <span x-show="!diagnosticoOnlineCarregando && diagnosticoCooldown === 0">Checagem Completa (Online)</span>
+                <span x-show="!diagnosticoOnlineCarregando && diagnosticoCooldown > 0">Aguarde (<span x-text="diagnosticoCooldown"></span>s)</span>
+                <span x-show="diagnosticoOnlineCarregando">Testando integrações...</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Resumo (KPIs) -->
+          <div x-show="diagnostico" class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+              <div class="text-xs text-slate-400 uppercase tracking-wider">Status Geral</div>
+              <div class="mt-2">
+                <span
+                  class="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold uppercase"
+                  :class="classeBadgeDiagnostico(diagnostico?.status_geral)"
+                  x-text="diagnostico?.status_geral === 'ok' ? 'Saudável' : (diagnostico?.status_geral === 'aviso' ? 'Com Avisos' : 'Com Erros')"
+                ></span>
+              </div>
+              <div class="text-[11px] text-slate-400 mt-2">
+                Ambiente: <span class="text-slate-300 font-mono" x-text="diagnostico?.ambiente || '-'"></span>
+              </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+              <div class="text-xs text-slate-400 uppercase tracking-wider">Aprovados</div>
+              <div class="text-2xl font-bold text-emerald-400 mt-1" x-text="diagnostico?.contagem?.ok ?? 0"></div>
+              <div class="text-[11px] text-slate-400 mt-1">de <span x-text="diagnostico?.total ?? 0"></span> verificações</div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+              <div class="text-xs text-slate-400 uppercase tracking-wider">Avisos</div>
+              <div class="text-2xl font-bold text-amber-400 mt-1" x-text="diagnostico?.contagem?.aviso ?? 0"></div>
+              <div class="text-[11px] text-slate-400 mt-1">
+                Sob demanda: <span x-text="diagnostico?.contagem?.nao_testado ?? 0"></span>
+              </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+              <div class="text-xs text-slate-400 uppercase tracking-wider">Erros</div>
+              <div
+                class="text-2xl font-bold mt-1"
+                :class="(diagnostico?.contagem?.erro ?? 0) > 0 ? 'text-rose-400' : 'text-slate-300'"
+                x-text="diagnostico?.contagem?.erro ?? 0"
+              ></div>
+              <div class="text-[11px] text-slate-400 mt-1">
+                Bloqueantes: <span class="font-medium" x-text="diagnostico?.erros_bloqueantes ?? 0"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Relatório do Último Boot -->
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2.5">
+                  <h3 class="text-sm font-semibold">Última Checagem de Boot</h3>
+                  <template x-if="diagnosticoUltimoBoot">
+                    <span
+                      class="px-2 py-0.5 rounded text-[11px] font-semibold uppercase"
+                      :class="diagnosticoUltimoBoot.aprovado_boot
+                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/50'
+                        : 'bg-rose-950 text-rose-300 border border-rose-700/50'"
+                      x-text="diagnosticoUltimoBoot.aprovado_boot ? 'Boot Aprovado' : 'Boot Bloqueado'"
+                    ></span>
+                  </template>
+                  <template x-if="!diagnosticoUltimoBoot">
+                    <span class="px-2 py-0.5 rounded text-[11px] font-medium bg-slate-800 text-slate-400">
+                      Sem registro
+                    </span>
+                  </template>
+                </div>
+                <p class="text-xs text-slate-400" x-show="diagnosticoUltimoBoot">
+                  Executado em <span class="text-slate-200" x-text="diagnosticoUltimoBoot?.executado_em"></span>
+                  via <span class="font-mono text-slate-300" x-text="diagnosticoUltimoBoot?.contexto"></span>
+                  · <span x-text="diagnosticoUltimoBoot?.contagem?.ok ?? 0"></span> OK,
+                  <span x-text="diagnosticoUltimoBoot?.contagem?.aviso ?? 0"></span> aviso(s),
+                  <span x-text="diagnosticoUltimoBoot?.contagem?.erro ?? 0"></span> erro(s)
+                  (<span x-text="diagnosticoUltimoBoot?.duracao_total_ms"></span> ms)
+                </p>
+                <p class="text-xs text-slate-400" x-show="!diagnosticoUltimoBoot">
+                  Nenhum relatório de inicialização salvo ainda (será gravado automaticamente no próximo boot via Gunicorn/Flask ou CLI).
+                </p>
+              </div>
+              <button
+                type="button"
+                x-show="diagnosticoUltimoBoot"
+                @click="diagnosticoBootExpandido = !diagnosticoBootExpandido"
+                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium"
+                x-text="diagnosticoBootExpandido ? 'Ocultar detalhes do boot' : 'Ver detalhes do boot'"
+              ></button>
+            </div>
+
+            <div x-show="diagnosticoUltimoBoot && diagnosticoBootExpandido" class="mt-4 pt-4 border-t border-slate-800 space-y-2">
+              <template x-for="it in (diagnosticoUltimoBoot?.itens || [])" :key="'boot-' + it.id">
+                <div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="px-2 py-0.5 rounded font-semibold uppercase text-[10px] shrink-0" :class="classeBadgeDiagnostico(it.status)" x-text="rotuloStatusDiagnostico(it.status)"></span>
+                    <span class="font-medium text-slate-200" x-text="it.nome"></span>
+                    <span class="text-slate-400 truncate" x-text="it.mensagem"></span>
+                  </div>
+                  <span class="text-[11px] text-slate-500 font-mono shrink-0" x-text="it.duracao_ms + ' ms'"></span>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- Filtros + Aviso de economia Firestore -->
+          <div x-show="diagnostico" class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                @click="diagnosticoFiltro = 'todos'"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium border transition"
+                :class="diagnosticoFiltro === 'todos'
+                  ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/40'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800'"
+              >
+                Todos (<span x-text="diagnostico?.total ?? 0"></span>)
+              </button>
+              <button
+                type="button"
+                @click="diagnosticoFiltro = 'problemas'"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium border transition"
+                :class="diagnosticoFiltro === 'problemas'
+                  ? 'bg-amber-600/20 text-amber-300 border-amber-500/40'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800'"
+              >
+                Avisos &amp; Erros (<span x-text="(diagnostico?.contagem?.aviso ?? 0) + (diagnostico?.contagem?.erro ?? 0)"></span>)
+              </button>
+              <button
+                type="button"
+                @click="diagnosticoFiltro = 'externas'"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium border transition"
+                :class="diagnosticoFiltro === 'externas'
+                  ? 'bg-sky-600/20 text-sky-300 border-sky-500/40'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800'"
+              >
+                Integrações Externas
+              </button>
+            </div>
+            <p class="text-[11px] text-slate-400">
+              Integrações externas (Firestore, PagBank, Stripe, SIGAA) só rodam ao clicar em <strong class="text-slate-300">Checagem Completa (Online)</strong>.
+            </p>
+          </div>
+
+          <!-- Lista agrupada por categoria -->
+          <div x-show="diagnostico" class="space-y-4">
+            <template x-for="grupo in diagnosticoCategorias()" :key="grupo.nome">
+              <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+                <div class="flex items-center justify-between mb-3">
+                  <h3 class="text-sm font-semibold text-slate-100" x-text="grupo.nome"></h3>
+                  <span class="text-[11px] text-slate-400" x-text="grupo.itens.length + ' item(ns)'"></span>
+                </div>
+                <div class="space-y-2.5">
+                  <template x-for="it in grupo.itens" :key="it.id">
+                    <div class="p-3.5 rounded-lg bg-slate-950 border border-slate-800/90 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                      <div class="space-y-1 min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span
+                            class="px-2 py-0.5 rounded text-[10px] font-semibold uppercase"
+                            :class="classeBadgeDiagnostico(it.status)"
+                            x-text="rotuloStatusDiagnostico(it.status)"
+                          ></span>
+                          <span class="text-xs font-semibold text-slate-100" x-text="it.nome"></span>
+                          <span
+                            x-show="it.bloqueante"
+                            class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-800/80 text-slate-400 border border-slate-700/60"
+                            title="Bloqueia a inicialização do servidor em caso de erro"
+                          >
+                            Bloqueante no boot
+                          </span>
+                        </div>
+                        <p class="text-xs text-slate-300" x-text="it.mensagem"></p>
+                        <p x-show="it.detalhe" class="text-[11px] font-mono text-slate-500 break-all" x-text="it.detalhe"></p>
+                      </div>
+                      <div class="text-[11px] font-mono text-slate-500 shrink-0 sm:text-right" x-text="it.duracao_ms + ' ms'"></div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+
+            <div
+              x-show="diagnosticoCategorias().length === 0"
+              class="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center text-xs text-slate-400"
+            >
+              Nenhum item corresponde ao filtro selecionado.
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== MÓDULO 2: USUÁRIOS ==================== -->
+        <section x-show="abaAtiva === 'usuarios'" class="space-y-5">
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h2 class="text-xl font-bold">Usuários & Saldos</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Listagem via SQLite (zero leituras no Firestore). O Firestore é consultado apenas ao abrir um aluno.</p>
+            </div>
+            <!-- Busca direta no Firestore -->
+            <form @submit.prevent="abrirUsuario(matriculaDireta)" class="flex gap-2">
+              <input
+                type="text"
+                x-model="matriculaDireta"
+                placeholder="Abrir matrícula direta (Firestore)..."
+                class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs w-56 focus:border-indigo-500 focus:outline-none"
+              />
+              <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium">
+                Abrir
+              </button>
+            </form>
+          </div>
+
+          <!-- Filtros -->
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center gap-3">
+            <input
+              type="text"
+              x-model="usuariosFiltro.busca"
+              @keyup.enter="carregarUsuarios(1)"
+              placeholder="Filtrar matrícula no semestre..."
+              class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs flex-1 min-w-[200px]"
+            />
+            <select x-model="usuariosFiltro.premium" @change="carregarUsuarios(1)" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+              <option value="todos">Todos os planos</option>
+              <option value="premium">Somente Premium</option>
+              <option value="free">Somente Free</option>
+            </select>
+            <button @click="carregarUsuarios(1)" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium">
+              Filtrar
+            </button>
+          </div>
+
+          <!-- Tabela -->
+          <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-slate-950/60 text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th class="px-4 py-3">Matrícula</th>
+                    <th class="px-4 py-3">Plano</th>
+                    <th class="px-4 py-3 text-right">Bots</th>
+                    <th class="px-4 py-3 text-right">Indicações</th>
+                    <th class="px-4 py-3 text-right">Tasks (Ativas/Total)</th>
+                    <th class="px-4 py-3 text-right">Pedidos Pagos</th>
+                    <th class="px-4 py-3 text-right">Ação</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                  <template x-for="u in usuarios.itens" :key="u.matricula">
+                    <tr class="hover:bg-slate-800/40">
+                      <td class="px-4 py-3 font-mono font-medium" x-text="u.matricula"></td>
+                      <td class="px-4 py-3">
+                        <span class="px-2 py-0.5 rounded text-[11px] font-medium"
+                          :class="u.premium ? 'bg-amber-950 text-amber-300 border border-amber-800/60' : 'bg-slate-800 text-slate-300'"
+                          x-text="u.premium ? 'Premium' : 'Free'"></span>
+                      </td>
+                      <td class="px-4 py-3 text-right font-semibold" x-text="u.bot"></td>
+                      <td class="px-4 py-3 text-right" x-text="u.indicacao"></td>
+                      <td class="px-4 py-3 text-right">
+                        <span class="text-emerald-400" x-text="u.tasks_ativas"></span> / <span x-text="u.total_tasks"></span>
+                      </td>
+                      <td class="px-4 py-3 text-right" x-text="u.pedidos_pagos"></td>
+                      <td class="px-4 py-3 text-right">
+                        <button @click="abrirUsuario(u.matricula)" class="px-2.5 py-1 rounded bg-indigo-600/20 text-indigo-300 hover:bg-indigo-600/40 font-medium">
+                          Gerenciar
+                        </button>
+                      </td>
+                    </tr>
+                  </template>
+                  <tr x-show="!usuarios.itens.length">
+                    <td colspan="7" class="px-4 py-8 text-center text-slate-500">Nenhum usuário encontrado.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <!-- Paginação -->
+            <div class="px-4 py-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+              <span>Total: <strong class="text-slate-200" x-text="usuarios.total"></strong> usuário(s)</span>
+              <div class="flex items-center gap-2">
+                <button @click="carregarUsuarios(usuarios.page - 1)" :disabled="usuarios.page <= 1" class="px-2.5 py-1 rounded bg-slate-800 disabled:opacity-40">Anterior</button>
+                <span>Pág. <span x-text="usuarios.page"></span> / <span x-text="usuarios.pages"></span></span>
+                <button @click="carregarUsuarios(usuarios.page + 1)" :disabled="usuarios.page >= usuarios.pages" class="px-2.5 py-1 rounded bg-slate-800 disabled:opacity-40">Próxima</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== MÓDULO 3: PEDIDOS ==================== -->
+        <section x-show="abaAtiva === 'pedidos'" class="space-y-5">
+          <div>
+            <h2 class="text-xl font-bold">Pedidos & Pagamentos</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Gerencie pagamentos PIX e Cartão, consulte o status real no gateway de origem (Stripe ou PagBank) ou aprove manualmente.</p>
+          </div>
+
+          <!-- Filtros -->
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center gap-3">
+            <input
+              type="text"
+              x-model="pedidosFiltro.busca"
+              @keyup.enter="carregarPedidos(1)"
+              placeholder="Buscar por matrícula ou PixID..."
+              class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs flex-1 min-w-[200px]"
+            />
+            <select x-model="pedidosFiltro.status" @change="carregarPedidos(1)" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+              <option value="">Todos os status</option>
+              <option value="pending">Pendentes</option>
+              <option value="pago">Pagos</option>
+              <option value="cancelado">Cancelados</option>
+            </select>
+            <select x-model="pedidosFiltro.tipo" @change="carregarPedidos(1)" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+              <option value="">Todos os métodos</option>
+              <option value="pix">PIX</option>
+              <option value="card">Cartão</option>
+            </select>
+            <select x-model="pedidosFiltro.gateway" @change="carregarPedidos(1)" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+              <option value="">Todos os gateways</option>
+              <option value="stripe">Stripe</option>
+              <option value="pagbank">PagBank</option>
+            </select>
+            <button @click="carregarPedidos(1)" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium">
+              Filtrar
+            </button>
+          </div>
+
+          <!-- Resultado Gateway ao vivo -->
+          <div x-show="pagbankResultado" class="bg-slate-900 border border-indigo-700/60 rounded-xl p-4 text-xs space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold text-indigo-300">
+                Consulta <span x-text="pagbankResultado?.gateway === 'stripe' ? 'Stripe' : 'PagBank'"></span> —
+                <span class="font-mono" x-text="pagbankResultado?.pix_id"></span>
+              </span>
+              <button @click="pagbankResultado = null" class="text-slate-400 hover:text-white">&times;</button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-slate-300">
+              <div>Status: <strong class="text-white uppercase" x-text="(pagbankResultado?.dados || pagbankResultado?.pagbank)?.status"></strong></div>
+              <div>Valor: <strong x-text="formatarMoeda((pagbankResultado?.dados || pagbankResultado?.pagbank)?.total)"></strong></div>
+              <div>Criação: <span x-text="(pagbankResultado?.dados || pagbankResultado?.pagbank)?.pix_creation_date || '-'"></span></div>
+              <div>Expiração: <span x-text="(pagbankResultado?.dados || pagbankResultado?.pagbank)?.pix_expiration_date || '-'"></span></div>
+            </div>
+          </div>
+
+          <!-- Tabela Pedidos -->
+          <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-slate-950/60 text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th class="px-4 py-3">Método</th>
+                    <th class="px-4 py-3">Gateway</th>
+                    <th class="px-4 py-3">Matrícula</th>
+                    <th class="px-4 py-3">Valor</th>
+                    <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3">PixID</th>
+                    <th class="px-4 py-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                  <template x-for="p in pedidos.itens" :key="p.id">
+                    <tr class="hover:bg-slate-800/40">
+                      <td class="px-4 py-3 uppercase font-medium" x-text="p.type"></td>
+                      <td class="px-4 py-3">
+                        <span x-show="p.gateway" class="px-2 py-0.5 rounded text-[11px] font-medium uppercase"
+                          :class="p.gateway === 'stripe'
+                            ? 'bg-indigo-950 text-indigo-300 border border-indigo-800/60'
+                            : 'bg-teal-950 text-teal-300 border border-teal-800/60'"
+                          x-text="p.gateway === 'stripe' ? 'Stripe' : 'PagBank'"></span>
+                        <span x-show="!p.gateway" class="text-slate-500">-</span>
+                      </td>
+                      <td class="px-4 py-3 font-mono">
+                        <button @click="abrirUsuario(p.user)" class="text-indigo-300 hover:underline" x-text="p.user"></button>
+                      </td>
+                      <td class="px-4 py-3 font-medium" x-text="formatarMoeda(p.value)"></td>
+                      <td class="px-4 py-3">
+                        <span class="px-2 py-0.5 rounded text-[11px] font-medium uppercase"
+                          :class="['pago', 'paid'].includes((p.status || '').toLowerCase())
+                            ? 'bg-emerald-950 text-emerald-300'
+                            : ((p.status || '').toLowerCase() === 'pending' ? 'bg-amber-950 text-amber-300' : 'bg-slate-800 text-slate-400')"
+                          x-text="p.status"></span>
+                      </td>
+                      <td class="px-4 py-3 font-mono text-[11px] text-slate-400 max-w-[180px] truncate" :title="p.pixID" x-text="p.pixID || '-'"></td>
+                      <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+                        <template x-if="p.type === 'pix' && p.pixID">
+                          <span>
+                            <button @click="consultarGateway(p.pixID)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                              x-text="p.gateway === 'stripe' ? 'Stripe' : 'PagBank'">
+                            </button>
+                            <button x-show="p.status === 'pending'" @click="aprovarPix(p)" class="px-2 py-1 rounded bg-emerald-700/30 hover:bg-emerald-700/50 text-emerald-300">
+                              Aprovar
+                            </button>
+                            <button x-show="p.status === 'pending'" @click="cancelarPix(p)" class="px-2 py-1 rounded bg-rose-700/30 hover:bg-rose-700/50 text-rose-300">
+                              Cancelar
+                            </button>
+                          </span>
+                        </template>
+                      </td>
+                    </tr>
+                  </template>
+                  <tr x-show="!pedidos.itens.length">
+                    <td colspan="7" class="px-4 py-8 text-center text-slate-500">Nenhum pedido encontrado.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="px-4 py-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+              <span>Total: <strong class="text-slate-200" x-text="pedidos.total"></strong> pedido(s)</span>
+              <div class="flex items-center gap-2">
+                <button @click="carregarPedidos(pedidos.page - 1)" :disabled="pedidos.page <= 1" class="px-2.5 py-1 rounded bg-slate-800 disabled:opacity-40">Anterior</button>
+                <span>Pág. <span x-text="pedidos.page"></span> / <span x-text="pedidos.pages"></span></span>
+                <button @click="carregarPedidos(pedidos.page + 1)" :disabled="pedidos.page >= pedidos.pages" class="px-2.5 py-1 rounded bg-slate-800 disabled:opacity-40">Próxima</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== MÓDULO 4: CUPONS ==================== -->
+        <section x-show="abaAtiva === 'cupons'" class="space-y-5">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-bold">Cupons de Desconto</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Crie, edite estoque e remova cupons promocionais.</p>
+            </div>
+            <button @click="abrirNovoCupom()" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium">
+              + Novo Cupom
+            </button>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-950/60 text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-4 py-3">Código</th>
+                  <th class="px-4 py-3 text-right">Desconto</th>
+                  <th class="px-4 py-3 text-right">Quantidade Restante</th>
+                  <th class="px-4 py-3">Status</th>
+                  <th class="px-4 py-3 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800/70">
+                <template x-for="c in cupons" :key="c.codigo">
+                  <tr class="hover:bg-slate-800/40">
+                    <td class="px-4 py-3 font-mono font-semibold text-indigo-300" x-text="c.codigo"></td>
+                    <td class="px-4 py-3 text-right font-medium"><span x-text="c.desconto"></span>%</td>
+                    <td class="px-4 py-3 text-right font-medium" x-text="c.quantidade"></td>
+                    <td class="px-4 py-3">
+                      <span class="px-2 py-0.5 rounded text-[11px] font-medium"
+                        :class="c.quantidade > 0 ? 'bg-emerald-950 text-emerald-300' : 'bg-slate-800 text-slate-400'"
+                        x-text="c.quantidade > 0 ? 'Ativo' : 'Esgotado'"></span>
+                    </td>
+                    <td class="px-4 py-3 text-right space-x-2">
+                      <button @click="abrirEditarCupom(c)" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700">Editar</button>
+                      <button @click="deletarCupom(c.codigo)" class="px-2.5 py-1 rounded bg-rose-900/40 hover:bg-rose-900/70 text-rose-300">Excluir</button>
+                    </td>
+                  </tr>
+                </template>
+                <tr x-show="!cupons.length">
+                  <td colspan="5" class="px-4 py-8 text-center text-slate-500">Nenhum cupom cadastrado.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ==================== MÓDULO 5: TASKS ==================== -->
+        <section x-show="abaAtiva === 'tasks'" class="space-y-5">
+          <div>
+            <h2 class="text-xl font-bold">Monitoramento de Tasks</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Visualize, pause/retome, conclua ou remova tasks cadastradas pelos alunos.</p>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center gap-3">
+            <input type="text" x-model="tasksFiltro.matricula" @keyup.enter="carregarTasks(1)" placeholder="Matrícula..." class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs w-40" />
+            <input type="text" x-model="tasksFiltro.disciplina" @keyup.enter="carregarTasks(1)" placeholder="Código ou nome disciplina..." class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs flex-1 min-w-[180px]" />
+            <select x-model="tasksFiltro.run" @change="carregarTasks(1)" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+              <option value="">Execução (todas)</option>
+              <option value="1">Rodando (run=1)</option>
+              <option value="0">Pausada (run=0)</option>
+            </select>
+            <select x-model="tasksFiltro.complete" @change="carregarTasks(1)" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+              <option value="">Conclusão (todas)</option>
+              <option value="0">Em aberto</option>
+              <option value="1">Concluídas</option>
+            </select>
+            <button @click="carregarTasks(1)" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium">Filtrar</button>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-slate-950/60 text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th class="px-4 py-3">Matrícula</th>
+                    <th class="px-4 py-3">Disciplina</th>
+                    <th class="px-4 py-3">Horário / Professor</th>
+                    <th class="px-4 py-3 text-center">Execução</th>
+                    <th class="px-4 py-3 text-center">Concluída</th>
+                    <th class="px-4 py-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                  <template x-for="t in tasks.itens" :key="t.id">
+                    <tr class="hover:bg-slate-800/40">
+                      <td class="px-4 py-3 font-mono">
+                        <button @click="abrirUsuario(t.matricula)" class="text-indigo-300 hover:underline" x-text="t.matricula"></button>
+                      </td>
+                      <td class="px-4 py-3">
+                        <div class="font-mono font-semibold text-slate-100" x-text="t.codDisciplina"></div>
+                        <div class="text-slate-400 text-[11px] truncate max-w-[220px]" x-text="t.NomeDisciplina"></div>
+                      </td>
+                      <td class="px-4 py-3">
+                        <div x-text="t.horario || '-'"></div>
+                        <div class="text-slate-400 text-[11px]" x-text="t.professor || '-'"></div>
+                      </td>
+                      <td class="px-4 py-3 text-center">
+                        <button @click="alternarCampoTask(t, 'run')" class="px-2 py-0.5 rounded text-[11px] font-medium"
+                          :class="t.run ? 'bg-emerald-950 text-emerald-300 border border-emerald-800/60' : 'bg-slate-800 text-slate-400'"
+                          x-text="t.run ? 'Rodando' : 'Pausada'"></button>
+                      </td>
+                      <td class="px-4 py-3 text-center">
+                        <button @click="alternarCampoTask(t, 'complete')" class="px-2 py-0.5 rounded text-[11px] font-medium"
+                          :class="t.complete ? 'bg-sky-950 text-sky-300 border border-sky-800/60' : 'bg-slate-800 text-slate-400'"
+                          x-text="t.complete ? 'Sim' : 'Não'"></button>
+                      </td>
+                      <td class="px-4 py-3 text-right">
+                        <button @click="abrirExcluirTask(t)" class="px-2.5 py-1 rounded bg-rose-900/40 hover:bg-rose-900/70 text-rose-300">
+                          Remover
+                        </button>
+                      </td>
+                    </tr>
+                  </template>
+                  <tr x-show="!tasks.itens.length">
+                    <td colspan="6" class="px-4 py-8 text-center text-slate-500">Nenhuma task encontrada.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="px-4 py-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+              <span>Total: <strong class="text-slate-200" x-text="tasks.total"></strong> task(s)</span>
+              <div class="flex items-center gap-2">
+                <button @click="carregarTasks(tasks.page - 1)" :disabled="tasks.page <= 1" class="px-2.5 py-1 rounded bg-slate-800 disabled:opacity-40">Anterior</button>
+                <span>Pág. <span x-text="tasks.page"></span> / <span x-text="tasks.pages"></span></span>
+                <button @click="carregarTasks(tasks.page + 1)" :disabled="tasks.page >= tasks.pages" class="px-2.5 py-1 rounded bg-slate-800 disabled:opacity-40">Próxima</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== MÓDULO 6: CONFIG & XPATHS ==================== -->
+        <section x-show="abaAtiva === 'config'" class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Configurações & XPaths do Bot</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Altere regras de negócio em tempo real e gerencie os XPaths no Firestore (cache local SQLite de 24h).</p>
+            </div>
+            <div class="flex bg-slate-900 border border-slate-800 rounded-lg p-1 text-xs">
+              <button @click="subAbaConfig = 'config'" class="px-3 py-1.5 rounded-md font-medium" :class="subAbaConfig === 'config' ? 'bg-indigo-600 text-white' : 'text-slate-400'">config.txt</button>
+              <button @click="subAbaConfig = 'xpaths'" class="px-3 py-1.5 rounded-md font-medium" :class="subAbaConfig === 'xpaths' ? 'bg-indigo-600 text-white' : 'text-slate-400'">XPaths JSON</button>
+            </div>
+          </div>
+
+          <!-- Sub-aba config.txt -->
+          <div x-show="subAbaConfig === 'config'" class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+            <form @submit.prevent="salvarConfig()" class="space-y-4">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <template x-for="campo in configCampos" :key="campo.chave">
+                  <div class="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
+                    <div class="flex items-center justify-between mb-1">
+                      <label class="font-mono text-xs font-semibold text-indigo-300" x-text="campo.chave"></label>
+                      <span class="text-[10px] uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-400" x-text="campo.tipo"></span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 mb-2" x-text="campo.descricao"></p>
+                    <template x-if="campo.opcoes && campo.opcoes.length">
+                      <select
+                        x-model="configValores[campo.chave]"
+                        required
+                        class="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700 focus:border-indigo-500 focus:outline-none text-sm font-mono"
+                      >
+                        <template x-for="opt in campo.opcoes" :key="opt">
+                          <option :value="String(opt)" x-text="opt"></option>
+                        </template>
+                      </select>
+                    </template>
+                    <template x-if="!(campo.opcoes && campo.opcoes.length)">
+                      <input
+                        type="text"
+                        x-model="configValores[campo.chave]"
+                        required
+                        class="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700 focus:border-indigo-500 focus:outline-none text-sm font-mono"
+                      />
+                    </template>
+                  </div>
+                </template>
+              </div>
+              <div class="flex justify-end pt-2">
+                <button type="submit" :disabled="configSalvando" class="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-semibold">
+                  <span x-show="!configSalvando">Salvar config.txt</span>
+                  <span x-show="configSalvando">Salvando...</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Sub-aba XPaths -->
+          <div x-show="subAbaConfig === 'xpaths'" class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap gap-2">
+                <template x-for="arq in xpathsLista" :key="arq.nome">
+                  <button
+                    @click="selecionarXPath(arq.nome)"
+                    class="px-3 py-1.5 rounded-lg text-xs font-mono border transition"
+                    :class="xpathSelecionado === arq.nome
+                      ? 'bg-indigo-600/20 border-indigo-500 text-indigo-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+                    x-text="arq.nome"
+                  ></button>
+                </template>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button @click="sincronizarXPaths()" :disabled="xpathSincronizando" class="px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 disabled:opacity-50 text-xs font-medium">
+                  <span x-show="!xpathSincronizando">Sincronizar do Firebase</span>
+                  <span x-show="xpathSincronizando">Sincronizando...</span>
+                </button>
+                <button @click="validarEFormatarXPath()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium">
+                  Validar & Formatar
+                </button>
+                <button @click="salvarXPath()" :disabled="xpathSalvando" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold">
+                  <span x-show="!xpathSalvando">Salvar no Firebase</span>
+                  <span x-show="xpathSalvando">Salvando...</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-950/70 border border-slate-800 text-xs text-slate-400">
+              <span x-text="xpathAtualMeta()?.descricao || xpathSelecionado"></span>
+              <div class="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                <span>Cache SQLite: <strong class="text-slate-200" x-text="xpathAtualMeta()?.sincronizado_em || 'não sincronizado'"></strong></span>
+                <span x-show="xpathAtualMeta()?.atualizado_firestore">Firestore: <strong class="text-slate-200" x-text="xpathAtualMeta()?.atualizado_firestore"></strong></span>
+                <span
+                  x-show="xpathAtualMeta()?.expirado"
+                  class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-700/60 text-amber-300"
+                >cache expirado</span>
+              </div>
+            </div>
+
+            <div x-show="xpathErroJson" class="p-3 rounded-lg bg-rose-950/70 border border-rose-800 text-rose-200 text-xs font-mono" x-text="xpathErroJson"></div>
+
+            <textarea
+              x-model="xpathConteudo"
+              rows="20"
+              spellcheck="false"
+              class="w-full p-4 rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none font-mono text-xs leading-relaxed text-emerald-200"
+            ></textarea>
+          </div>
+        </section>
+
+        <!-- ==================== MÓDULO 7: OFERTA (SIGAA) ==================== -->
+        <section x-show="abaAtiva === 'oferta'" class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Oferta de Disciplinas (SIGAA)</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Coleta direta via HTTP no SIGAA da UnB, controle de período/frequência no config.txt, download e pesquisa de turmas.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                @click="baixarOfertaJson()"
+                :disabled="!ofertaStatus?.existe"
+                class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-semibold border border-slate-700"
+              >
+                Baixar oferta.json
+              </button>
+              <button
+                type="button"
+                @click="forcarAtualizacaoOferta()"
+                :disabled="ofertaAtualizando || ofertaStatus?.coleta?.em_andamento"
+                class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-semibold"
+              >
+                <span x-show="!ofertaAtualizando && !ofertaStatus?.coleta?.em_andamento">Forçar Atualização do SIGAA</span>
+                <span x-show="ofertaAtualizando || ofertaStatus?.coleta?.em_andamento">Coletando do SIGAA...</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Progresso em tempo real -->
+          <div
+            x-show="ofertaStatus?.coleta?.em_andamento"
+            class="bg-indigo-950/50 border border-indigo-500/40 rounded-xl p-4 space-y-2.5"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2">
+                <span class="inline-block w-2 h-2 rounded-full bg-indigo-400 animate-pulse"></span>
+                <span class="font-semibold text-indigo-200">
+                  Coleta em andamento (<span x-text="ofertaStatus?.coleta?.ano"></span>.<span x-text="ofertaStatus?.coleta?.semestre"></span>)
+                </span>
+              </div>
+              <div class="text-indigo-200 font-mono">
+                <span x-text="ofertaStatus?.coleta?.departamento_atual ?? 0"></span>/<span x-text="ofertaStatus?.coleta?.total_departamentos ?? 0"></span> deptos
+                · <span x-text="ofertaStatus?.coleta?.disciplinas_coletadas ?? 0"></span> disciplinas
+              </div>
+            </div>
+            <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden">
+              <div
+                class="h-full bg-indigo-500 transition-all duration-300"
+                :style="'width: ' + (ofertaStatus?.coleta?.total_departamentos ? Math.min(100, Math.round((ofertaStatus.coleta.departamento_atual / ofertaStatus.coleta.total_departamentos) * 100)) : 5) + '%'"
+              ></div>
+            </div>
+            <div class="text-[11px] text-slate-300 truncate" x-text="ofertaStatus?.coleta?.departamento_nome || 'Conectando ao SIGAA...'"></div>
+          </div>
+
+          <!-- Último erro (se houver e não estiver em andamento) -->
+          <div
+            x-show="!ofertaStatus?.coleta?.em_andamento && ofertaStatus?.coleta?.ultimo_erro"
+            class="bg-rose-950/40 border border-rose-500/40 rounded-xl p-3 text-xs text-rose-200 flex items-center justify-between gap-3"
+          >
+            <div>
+              <span class="font-semibold">Última coleta falhou:</span>
+              <span x-text="ofertaStatus?.coleta?.ultimo_erro"></span>
+            </div>
+            <span class="text-[11px] text-rose-300/80 whitespace-nowrap" x-text="ofertaStatus?.coleta?.finalizada_em"></span>
+          </div>
+
+          <div x-show="ofertaStatus" class="grid grid-cols-2 sm:grid-cols-5 gap-4">
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+              <div class="text-xs text-slate-400">Disciplinas</div>
+              <div class="text-2xl font-bold mt-1" x-text="ofertaStatus?.total_disciplinas ?? 0"></div>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+              <div class="text-xs text-slate-400">Período Efetivo</div>
+              <div class="text-2xl font-bold mt-1">
+                <span x-text="ofertaStatus?.ano_efetivo ?? '-'"></span>.<span x-text="ofertaStatus?.semestre_efetivo ?? '-'"></span>
+              </div>
+              <div class="text-[11px] text-slate-400 mt-0.5" x-text="ofertaStatus?.modo === 'MANUAL' ? 'Modo Manual' : 'Modo Automático'"></div>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+              <div class="text-xs text-slate-400">Última Atualização</div>
+              <div class="text-sm font-semibold mt-2" x-text="ofertaStatus?.ultima_atualizacao || 'Ausente'"></div>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+              <div class="text-xs text-slate-400">Idade / Ciclo</div>
+              <div class="text-2xl font-bold mt-1"><span x-text="ofertaStatus?.idade_minutos ?? '-'"></span> <span class="text-xs font-normal text-slate-400">min</span></div>
+              <div class="text-[11px] text-slate-400 mt-0.5">A cada <span x-text="ofertaStatus?.intervalo_horas ?? 12"></span>h</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+              <div class="text-xs text-slate-400">Tamanho</div>
+              <div class="text-2xl font-bold mt-1"><span x-text="ofertaStatus?.tamanho_kb ?? 0"></span> <span class="text-xs font-normal text-slate-400">KB</span></div>
+            </div>
+          </div>
+
+          <!-- Configurações de Coleta (atalho para config.txt) -->
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-semibold">Configurações da Coleta (config.txt)</h3>
+                <p class="text-xs text-slate-400">
+                  Regra automática: Fev–Mai (1), Jun–Out (2), Nov–Jan (4 — verão).
+                  <span x-show="ofertaStatus">
+                    Período automático hoje:
+                    <strong class="text-slate-200"><span x-text="ofertaStatus?.ano_automatico"></span>.<span x-text="ofertaStatus?.semestre_automatico"></span></strong>.
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <form @submit.prevent="salvarOfertaConfig()" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Modo do Período</label>
+                <select
+                  x-model="ofertaConfigForm.OFERTA_MODO"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs"
+                >
+                  <option value="AUTO">Automático</option>
+                  <option value="MANUAL">Manual</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Ano (Manual)</label>
+                <input
+                  type="number"
+                  min="2000"
+                  max="2100"
+                  x-model.number="ofertaConfigForm.OFERTA_ANO"
+                  :disabled="ofertaConfigForm.OFERTA_MODO !== 'MANUAL'"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs disabled:opacity-40"
+                />
+              </div>
+
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Semestre (Manual)</label>
+                <select
+                  x-model.number="ofertaConfigForm.OFERTA_SEMESTRE"
+                  :disabled="ofertaConfigForm.OFERTA_MODO !== 'MANUAL'"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs disabled:opacity-40"
+                >
+                  <option value="1">1 (1º Semestre)</option>
+                  <option value="2">2 (2º Semestre)</option>
+                  <option value="4">4 (Verão)</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Intervalo da Thread (horas)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="168"
+                  x-model.number="ofertaConfigForm.OFERTA_INTERVALO_HORAS"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs"
+                />
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  :disabled="ofertaConfigSalvando"
+                  class="w-full px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold"
+                >
+                  <span x-show="!ofertaConfigSalvando">Salvar no config.txt</span>
+                  <span x-show="ofertaConfigSalvando">Salvando...</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Busca -->
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+            <form @submit.prevent="buscarOferta()" class="flex gap-2">
+              <input
+                type="text"
+                x-model="ofertaBusca"
+                placeholder="Buscar por código (ex: CIC0004), nome da disciplina, professor ou horário..."
+                class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs flex-1"
+              />
+              <button type="submit" :disabled="ofertaBuscando" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium">
+                Buscar
+              </button>
+            </form>
+
+            <div class="space-y-3" x-show="ofertaResultados.length">
+              <template x-for="disc in ofertaResultados" :key="disc.codigo">
+                <div class="p-4 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <span class="font-mono text-indigo-300 font-semibold text-xs mr-2" x-text="disc.codigo"></span>
+                      <span class="text-sm font-medium" x-text="disc.nome"></span>
+                    </div>
+                    <span class="text-xs text-slate-400"><span x-text="disc.total_turmas"></span> turma(s)</span>
+                  </div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                    <template x-for="t in disc.turmas" :key="disc.codigo + '-' + t.turma">
+                      <div class="p-2 rounded bg-slate-900 border border-slate-800/80 flex justify-between gap-2">
+                        <span class="text-slate-300"><strong class="text-slate-100">T<span x-text="t.turma"></span>:</strong> <span x-text="t.professor || 'Sem professor'"></span></span>
+                        <span class="font-mono text-emerald-300 shrink-0" x-text="t.horario"></span>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== MÓDULO 8: MANUTENÇÃO & LOGS ==================== -->
+        <section x-show="abaAtiva === 'manutencao'" class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Manutenção Semestral & Logs</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Inspecione logs do servidor, gere backups do SQLite ou execute o reset semestral com segurança.</p>
+            </div>
+            <div class="flex bg-slate-900 border border-slate-800 rounded-lg p-1 text-xs">
+              <button @click="subAbaManutencao = 'logs'" class="px-3 py-1.5 rounded-md font-medium" :class="subAbaManutencao === 'logs' ? 'bg-indigo-600 text-white' : 'text-slate-400'">Logs do Servidor</button>
+              <button @click="subAbaManutencao = 'reset'" class="px-3 py-1.5 rounded-md font-medium" :class="subAbaManutencao === 'reset' ? 'bg-indigo-600 text-white' : 'text-slate-400'">Backup & Reset</button>
+            </div>
+          </div>
+
+          <!-- Logs -->
+          <div x-show="subAbaManutencao === 'logs'" class="space-y-4">
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center gap-3">
+              <select x-model="logsFiltro.nivel" @change="carregarLogs()" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+                <option value="ALL">Todos os níveis</option>
+                <option value="ERROR_UP">ERROR & CRITICAL</option>
+                <option value="WARNING">WARNING</option>
+                <option value="INFO">INFO</option>
+              </select>
+              <input
+                type="text"
+                x-model="logsFiltro.busca"
+                @keyup.enter="carregarLogs()"
+                placeholder="Buscar por erro_id, matrícula, endpoint..."
+                class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs flex-1 min-w-[200px]"
+              />
+              <select x-model.number="logsFiltro.linhas" @change="carregarLogs()" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+                <option value="50">50 linhas</option>
+                <option value="150">150 linhas</option>
+                <option value="300">300 linhas</option>
+              </select>
+              <button @click="carregarLogs()" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium">
+                Atualizar
+              </button>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+              <div class="px-4 py-2.5 border-b border-slate-800 text-[11px] text-slate-400 flex justify-between">
+                <span class="font-mono" x-text="logs.arquivo"></span>
+                <span><span x-text="logs.total_retornado || 0"></span> registro(s) (<span x-text="logs.tamanho_kb || 0"></span> KB)</span>
+              </div>
+              <div class="divide-y divide-slate-800/60 max-h-[600px] overflow-y-auto font-mono text-xs">
+                <template x-for="(item, idx) in logs.itens" :key="idx">
+                  <div class="px-4 py-2 hover:bg-slate-800/40 cursor-pointer" @click="logExpandido = logExpandido === idx ? null : idx">
+                    <div class="flex items-start gap-2">
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0"
+                        :class="{
+                          'bg-rose-950 text-rose-300': ['ERROR', 'CRITICAL'].includes(item.level),
+                          'bg-amber-950 text-amber-300': item.level === 'WARNING',
+                          'bg-slate-800 text-slate-300': !['ERROR', 'CRITICAL', 'WARNING'].includes(item.level)
+                        }"
+                        x-text="item.level"></span>
+                      <span class="text-slate-500 shrink-0" x-text="item.timestamp"></span>
+                      <span class="text-indigo-400 shrink-0" x-show="item.componente" x-text="'[' + item.componente + ']'"></span>
+                      <span class="text-slate-200 break-all" x-text="item.message"></span>
+                    </div>
+                    <pre x-show="logExpandido === idx" class="mt-2 p-3 rounded bg-slate-950 text-[11px] text-slate-300 overflow-x-auto whitespace-pre-wrap" x-text="item.extra ? JSON.stringify(item.extra, null, 2) : item.raw"></pre>
+                  </div>
+                </template>
+                <div x-show="!logs.itens.length" class="p-8 text-center text-slate-500">Nenhum log encontrado com os filtros atuais.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Backup & Reset -->
+          <div x-show="subAbaManutencao === 'reset'" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Backups -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <h3 class="text-sm font-semibold">Backups (data/backups)</h3>
+                <button @click="criarBackupManual()" :disabled="backupCriando" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold">
+                  <span x-show="!backupCriando">+ Criar Backup SQLite</span>
+                  <span x-show="backupCriando">Criando...</span>
+                </button>
+              </div>
+              <div class="divide-y divide-slate-800 text-xs max-h-80 overflow-y-auto">
+                <template x-for="b in backups" :key="b.arquivo">
+                  <div class="py-2.5 flex items-center justify-between">
+                    <span class="font-mono text-slate-200" x-text="b.arquivo"></span>
+                    <span class="text-slate-400"><span x-text="b.tamanho_kb"></span> KB &middot; <span x-text="b.modificado_em"></span></span>
+                  </div>
+                </template>
+                <div x-show="!backups.length" class="py-6 text-center text-slate-500">Nenhum backup salvo ainda.</div>
+              </div>
+            </div>
+
+            <!-- Reset Semestral -->
+            <div class="bg-slate-900 border border-rose-900/70 rounded-xl p-5 space-y-4">
+              <div>
+                <h3 class="text-sm font-semibold text-rose-300">Reset Semestral do SQLite</h3>
+                <p class="text-xs text-slate-400 mt-1">
+                  Apaga apenas as tabelas selecionadas no SQLite. O cadastro permanente de alunos no Firestore <strong>não</strong> é alterado e um backup automático é criado antes da limpeza.
+                </p>
+              </div>
+
+              <form @submit.prevent="executarResetSemestral()" class="space-y-4 text-xs">
+                <div class="grid grid-cols-2 gap-2">
+                  <template x-for="tab in ['tasks', 'pedidos', 'saldos', 'cupons']" :key="tab">
+                    <label class="flex items-center gap-2 p-2.5 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
+                      <input type="checkbox" :value="tab" x-model="resetForm.tabelas" class="rounded bg-slate-900 border-slate-700 text-rose-600" />
+                      <span class="font-mono" x-text="tab"></span>
+                    </label>
+                  </template>
+                </div>
+
+                <div>
+                  <label class="block text-slate-300 mb-1">Senha de administrador</label>
+                  <input type="password" x-model="resetForm.password" required class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700" />
+                </div>
+
+                <div>
+                  <label class="block text-slate-300 mb-1">Digite <strong class="text-rose-300">RESETAR</strong> para confirmar</label>
+                  <input type="text" x-model="resetForm.confirmacao" required placeholder="RESETAR" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 font-mono" />
+                </div>
+
+                <button type="submit" :disabled="resetExecutando" class="w-full py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 font-semibold text-white">
+                  <span x-show="!resetExecutando">Executar Reset Semestral</span>
+                  <span x-show="resetExecutando">Executando backup e reset...</span>
+                </button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: DETALHES DO USUÁRIO ==================== -->
+  <div x-cloak x-show="usuarioDetalhe" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 overflow-y-auto">
+    <div @click.away="usuarioDetalhe = null" class="bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-4">
+        <div>
+          <h3 class="text-lg font-bold font-mono" x-text="usuarioDetalhe?.matricula"></h3>
+          <div class="flex gap-2 mt-1 text-[11px]" x-show="!usuarioDetalhe?.carregando">
+            <span class="px-2 py-0.5 rounded" :class="usuarioDetalhe?.saldo?.premium ? 'bg-amber-950 text-amber-300' : 'bg-slate-800 text-slate-300'" x-text="usuarioDetalhe?.saldo?.premium ? 'Premium' : 'Free'"></span>
+            <span class="px-2 py-0.5 rounded" :class="usuarioDetalhe?.existe_firestore ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'" x-text="usuarioDetalhe?.existe_firestore ? 'No Firestore' : 'Ausente no Firestore'"></span>
+          </div>
+        </div>
+        <button @click="usuarioDetalhe = null" class="text-slate-400 hover:text-white text-xl">&times;</button>
+      </div>
+
+      <div x-show="usuarioDetalhe?.carregando" class="py-12 text-center text-slate-400 text-sm">Carregando dados do usuário...</div>
+
+      <div x-show="usuarioDetalhe && !usuarioDetalhe.carregando" class="space-y-6 text-xs">
+        <!-- Saldo e ações rápidas -->
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="font-semibold text-sm">Saldo Semestral (SQLite)</h4>
+            <div class="flex flex-wrap gap-1.5">
+              <button @click="ajustarSaldoUsuario({ delta_bots: 1 })" class="px-2.5 py-1 rounded bg-emerald-700/30 hover:bg-emerald-700/50 text-emerald-300">+1 Bot</button>
+              <button @click="ajustarSaldoUsuario({ delta_bots: -1 })" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700">-1 Bot</button>
+              <button @click="ajustarSaldoUsuario({ acao: 'conceder_premium' })" class="px-2.5 py-1 rounded bg-amber-600/30 hover:bg-amber-600/50 text-amber-300">Conceder Premium</button>
+              <button @click="ajustarSaldoUsuario({ acao: 'remover_premium' })" class="px-2.5 py-1 rounded bg-rose-800/30 hover:bg-rose-800/50 text-rose-300">Remover Premium</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div>
+              <label class="block text-slate-400 mb-1">Bots (valor exato)</label>
+              <input type="number" min="0" x-model.number="usuarioSaldoForm.bots" class="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700" />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Indicações</label>
+              <input type="number" min="0" x-model.number="usuarioSaldoForm.indicacao" class="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700" />
+            </div>
+            <button @click="ajustarSaldoUsuario({ bots: usuarioSaldoForm.bots, indicacao: usuarioSaldoForm.indicacao })" class="py-1.5 px-4 rounded bg-indigo-600 hover:bg-indigo-500 font-medium">
+              Salvar Saldo
+            </button>
+          </div>
+        </div>
+
+        <!-- Dados Cadastrais (Firestore) -->
+        <div x-show="usuarioDetalhe?.existe_firestore" class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h4 class="font-semibold text-sm">Dados Cadastrais (Firestore)</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-slate-400 mb-1">CPF (11 dígitos)</label>
+              <input type="text" x-model="usuarioDadosForm.cpf" class="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700 font-mono" />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Nascimento (DDMMAAAA)</label>
+              <input type="text" x-model="usuarioDadosForm.nascimento" class="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700 font-mono" />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Nova Senha (opcional)</label>
+              <input type="password" x-model="usuarioDadosForm.senha" placeholder="Deixe vazio para manter" class="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700" />
+            </div>
+          </div>
+          <div class="flex justify-end">
+            <button @click="salvarDadosUsuario()" class="py-1.5 px-4 rounded bg-slate-800 hover:bg-slate-700 font-medium">
+              Atualizar Cadastro
+            </button>
+          </div>
+        </div>
+
+        <!-- Tasks e Pedidos do usuário -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4">
+            <h4 class="font-semibold mb-2">Tasks (<span x-text="usuarioDetalhe?.tasks?.length || 0"></span>)</h4>
+            <div class="space-y-1.5 max-h-40 overflow-y-auto">
+              <template x-for="t in (usuarioDetalhe?.tasks || [])" :key="t.id">
+                <div class="p-2 rounded bg-slate-900 flex justify-between">
+                  <span class="font-mono" x-text="t.codDisciplina + ' (' + t.horario + ')'"></span>
+                  <span :class="t.complete ? 'text-sky-400' : (t.run ? 'text-emerald-400' : 'text-slate-400')" x-text="t.complete ? 'Concluída' : (t.run ? 'Rodando' : 'Pausada')"></span>
+                </div>
+              </template>
+              <div x-show="!(usuarioDetalhe?.tasks?.length)" class="text-slate-500">Sem tasks.</div>
+            </div>
+          </div>
+
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4">
+            <h4 class="font-semibold mb-2">Pedidos (<span x-text="usuarioDetalhe?.pedidos?.length || 0"></span>)</h4>
+            <div class="space-y-1.5 max-h-40 overflow-y-auto">
+              <template x-for="p in (usuarioDetalhe?.pedidos || [])" :key="p.id">
+                <div class="p-2 rounded bg-slate-900 flex justify-between">
+                  <span x-text="p.type.toUpperCase() + ' ' + formatarMoeda(p.value)"></span>
+                  <span class="uppercase font-medium" x-text="p.status"></span>
+                </div>
+              </template>
+              <div x-show="!(usuarioDetalhe?.pedidos?.length)" class="text-slate-500">Sem pedidos.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Zona de Perigo -->
+        <div x-show="usuarioDetalhe?.existe_firestore" class="bg-rose-950/30 border border-rose-900/60 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="font-semibold text-rose-300">Excluir Conta Permanentemente</div>
+            <div class="text-slate-400 text-[11px]">Remove Firestore + SQLite. Digite a matrícula para confirmar.</div>
+          </div>
+          <div class="flex gap-2">
+            <input type="text" x-model="confirmarExclusaoUsuario" :placeholder="usuarioDetalhe?.matricula" class="px-2.5 py-1.5 rounded bg-slate-950 border border-rose-900 text-xs w-36 font-mono" />
+            <button @click="excluirUsuario()" class="px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold">Excluir</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CUPOM ==================== -->
+  <div x-cloak x-show="cupomModalAberto" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div @click.away="cupomModalAberto = false" class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
+      <h3 class="text-lg font-bold" x-text="cupomEditando ? 'Editar Cupom' : 'Novo Cupom'"></h3>
+      <form @submit.prevent="salvarCupom()" class="space-y-3 text-xs">
+        <div>
+          <label class="block text-slate-300 mb-1">Código</label>
+          <input type="text" x-model="cupomForm.codigo" :disabled="cupomEditando" required class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 font-mono uppercase disabled:opacity-50" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 mb-1">Desconto (%)</label>
+            <input type="number" min="1" max="100" x-model.number="cupomForm.desconto" required class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700" />
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">Quantidade</label>
+            <input type="number" min="0" x-model.number="cupomForm.quantidade" required class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="cupomModalAberto = false" class="px-4 py-2 rounded-lg bg-slate-800">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-semibold">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: EXCLUIR TASK ==================== -->
+  <div x-cloak x-show="taskParaExcluir" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div @click.away="taskParaExcluir = null" class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4 text-xs">
+      <h3 class="text-base font-bold">Remover Task</h3>
+      <p class="text-slate-300">
+        Deseja remover a task <strong class="font-mono" x-text="taskParaExcluir?.codDisciplina"></strong> do aluno <strong class="font-mono" x-text="taskParaExcluir?.matricula"></strong>?
+      </p>
+      <label class="flex items-center gap-2 p-3 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
+        <input type="checkbox" x-model="taskDevolverBot" class="rounded bg-slate-900 border-slate-700" />
+        <span>Devolver +1 bot ao saldo do aluno</span>
+      </label>
+      <div class="flex justify-end gap-2">
+        <button @click="taskParaExcluir = null" class="px-4 py-2 rounded-lg bg-slate-800">Cancelar</button>
+        <button @click="confirmarExcluirTask()" class="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 font-semibold text-white">Remover</button>
+      </div>
+    </div>
+  </div>
+
+</body>
+</html>
