@@ -488,10 +488,10 @@ class AdminPanelTestCase(unittest.TestCase):
         # 4. checkPixTimeControl executa VerifyPaymentPix após expirar e atualiza heartbeat no /admin
         with patch.object(pix_module, "VerifyPaymentPix") as mock_verify:
             # No setUp, 'pix' tem timestamp 1700000000 (bem antigo) -> deve executar
-            self.assertTrue(pix_module.checkPixTimeControl(25))
+            self.assertTrue(pix_module.checkPixTimeControl(pix_module.MINUTOS_ENTRE_CHECAGENS_PIX))
             mock_verify.assert_called_once()
-            # Segunda chamada imediata -> bloqueada pelo intervalo de 25 min
-            self.assertFalse(pix_module.checkPixTimeControl(25))
+            # Segunda chamada imediata -> bloqueada pelo intervalo
+            self.assertFalse(pix_module.checkPixTimeControl(pix_module.MINUTOS_ENTRE_CHECAGENS_PIX))
             mock_verify.assert_called_once()
 
         self._fazer_login()

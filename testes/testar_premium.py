@@ -863,6 +863,29 @@ class TestPremiumLogicAndFixes(unittest.TestCase):
         self.assertTrue(self._get_saldo("111")["premium"])
         self.assertEqual(bd.getPedidoPorOrderOuReferenceBD(order_id="ORDE_CARD_ANALISE")["status"], "paid")
 
+    def test_pago_e_nao_creditado_gera_evento_e_e_tentado_de_novo(self):
+        """O alerta da infra depende do evento erro_ativacao_premium; a varredura seguinte precisa conseguir creditar."""
+        self._seed_saldo("111", bot=1, premium=0)
+        bd.adicionarPedidoBD("pix", "111", 9.9, pixID="ORDE_SEM_CREDITO", gateway="pagbank")
+        pago = {"status": "pago", "status_pagbank": ["PAID"]}
+
+        def eventos(registrar):
+            return [c.args[1] for c in registrar.call_args_list]
+
+        with patch.object(pixCode, "getPaymentPix", return_value=pago):
+            for falha in ({"side_effect": RuntimeError("banco ocupado")},
+                          {"return_value": {"ok": False, "motivo": "usuario_inexistente"}}):
+                with patch.object(pixCode, "confirmarEAtivarPremiumPedidoBD", **falha), \
+                     patch.object(pixCode, "registrar_evento") as registrar:
+                    pixCode.VerifyPaymentPix()
+                self.assertEqual(eventos(registrar), ["erro_ativacao_premium"])
+                self.assertFalse(self._get_saldo("111")["premium"])
+
+            with patch.object(pixCode, "registrar_evento") as registrar:
+                pixCode.VerifyPaymentPix()
+            self.assertEqual(eventos(registrar), ["pago"])
+        self.assertTrue(self._get_saldo("111")["premium"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

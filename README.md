@@ -68,6 +68,24 @@ make lock    # regera requirements.lock depois de mudar requirements.txt
 * O stdout sai em JSON com matrícula, CPF, e-mail, nome e IP mascarados. O arquivo exibido no `/admin` continua completo.
 * Rode sempre uma única cópia: o SQLite e os locks não são compartilhados entre contêineres.
 
+#### Infraestrutura do servidor
+
+Em produção, este projeto divide uma VPS com outros. O que é comum a todos fica no repositório privado [VPS-Infra](https://github.com/TagFernandes/VPS-Infra); comece pelo `README.md` e pelo `docs/planos/PLANO_INFRA.md` de lá.
+
+| Assunto | Onde fica |
+|---|---|
+| Domínio, HTTPS, rotas bloqueadas e tamanho máximo das requisições | Infra, em `apps/unbot/site.caddy` |
+| Métricas coletadas, sondas, alertas e painéis | Infra, em `apps/unbot/` |
+| Logs | A infra lê a saída do contêiner e guarda por 7 dias |
+| Código, imagem, `.env`, SQLite e deploy | Aqui |
+
+O que a infra espera deste projeto; ao mudar um destes pontos, ajuste os dois repositórios:
+
+- a API atende na porta 5000, com o nome `unbot-api`, na rede Docker `edge-unbot`, sem publicar portas;
+- há um único proxy na frente, o Caddy, que informa o IP real do cliente;
+- `/health` responde sem consultar o Firestore, e `/metrics` e `/health?full=1` são bloqueados para fora;
+- nomes de métricas, eventos de `registrar_evento` e intervalos da checagem de PIX (5 min) e da oferta (12 h): os alertas dependem deles.
+
 #### Deploy
 
 ```bash

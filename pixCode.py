@@ -62,6 +62,8 @@ NOTIFICATION_URL = os.getenv("PIX_NOTIFICATION_URL", "https://api.unbot.com.br/w
 EXPIRACAO_PIX_SEGUNDOS = int(os.getenv("PIX_EXPIRACAO_SEGUNDOS", 3600))
 # Carência antes de marcar como cancelado na varredura automática (evita corrida com liquidação no último segundo)
 PIX_TOLERANCIA_EXPIRACAO_SEGUNDOS = int(os.getenv("PIX_TOLERANCIA_EXPIRACAO_SEGUNDOS", 600))
+# Rede de segurança do webhook. O alerta "Checagem de PIX parada", no repositório de infra, depende deste intervalo.
+MINUTOS_ENTRE_CHECAGENS_PIX = 5
 
 FUSO = ZoneInfo("America/Sao_Paulo")
 
@@ -126,7 +128,7 @@ def _semear_metrica_pix():
 
     Mesma razão do gauge da oferta: sem isso o valor nasce em 0 a cada restart
     e o alerta VerificacaoPixParada dispara falsamente até a primeira
-    varredura, que pode levar até 25 minutos.
+    varredura.
     """
     try:
         estado = obter_estado_job("pix")
@@ -654,6 +656,18 @@ def confirmarPagamentoWebhookStripe(evento: dict) -> bool:
 # ---------------------------------------------------------------------------
 # Confirmação
 # ---------------------------------------------------------------------------
+def _confirmar_e_ativar(funcao, evento: str, identificador: str, *args, **kwargs) -> dict:
+    """Ativa o Premium de um pedido já pago; se falhar, registra o evento que dispara o alerta "Pago e não creditado"."""
+    try:
+        resultado = funcao(*args, **kwargs)
+    except Exception:
+        registrar_evento(evento, "erro_ativacao_premium", pix_id=identificador)
+        raise
+    if resultado.get("motivo") == "usuario_inexistente":
+        registrar_evento(evento, "erro_ativacao_premium", pix_id=identificador)
+    return resultado
+
+
 def pedidoPago(pedido_id=None, order_id=None, reference_id=None, permitir_de_cancelado: bool = False):
     """Marca o pedido (PIX ou Cartão) como pago e ativa Premium na MESMA transação do SQLite."""
     identificador = str(order_id or reference_id or pedido_id or "")
@@ -661,7 +675,8 @@ def pedidoPago(pedido_id=None, order_id=None, reference_id=None, permitir_de_can
         "Processando confirmação do pedido %s", identificador,
         extra={"componente": "pagamento", "pix_id": identificador},
     )
-    resultado = confirmarEAtivarPremiumPedidoBD(
+    resultado = _confirmar_e_ativar(
+        confirmarEAtivarPremiumPedidoBD, "pagamento_pedido", identificador,
         pedido_id=pedido_id,
         order_id=order_id,
         reference_id=reference_id,
@@ -690,7 +705,8 @@ def pixPago(pix_id, permitir_de_cancelado: bool = False):
         "Processando confirmação do pix %s", pix_id,
         extra={"componente": "pagamento", "pix_id": str(pix_id)},
     )
-    resultado = confirmarEAtivarPremiumPixBD(
+    resultado = _confirmar_e_ativar(
+        confirmarEAtivarPremiumPixBD, "pagamento_pix", str(pix_id),
         pix_id,
         permitir_de_cancelado=permitir_de_cancelado,
     )
@@ -819,13 +835,13 @@ def threadVerifyPaymentPix():
     time.sleep(2)
 
     logger.info(
-        "Thread de verificação de PIX iniciada (intervalo de 60s, checagem a cada 25min)",
+        "Thread de verificação de PIX iniciada (checagem a cada %s min)", MINUTOS_ENTRE_CHECAGENS_PIX,
         extra={"componente": "pagamento"},
     )
 
     while True:
         try:
-            checkPixTimeControl(25)
+            checkPixTimeControl(MINUTOS_ENTRE_CHECAGENS_PIX)
         except Exception as e:
             logger.exception(
                 "Erro na thread de verificar pix (%s): %s", type(e).__name__, e,

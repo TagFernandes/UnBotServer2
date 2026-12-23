@@ -1981,7 +1981,7 @@ def getPixData():
         )
         return jsonify({"message": "Permissão negada"}), 403
 
-    pixCode.checkPixTimeControl(5)
+    pixCode.checkPixTimeControl(pixCode.MINUTOS_ENTRE_CHECAGENS_PIX)
     gw = pedido.get("gateway") or inferirGatewayPedido(pix_id)
     data = pixCode.getPaymentPix(pix_id, gateway=gw)
 

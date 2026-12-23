@@ -106,7 +106,7 @@ A VPS guarda o `compose.yaml` no ar e o anterior, cada um com a imagem exata (ta
 
 `make rollback` volta à versão anterior. Isso troca só a imagem: mudanças no SQLite precisam continuar compatíveis com a versão anterior.
 
-A troca encerra o contêiner antigo antes de iniciar o novo, então a API fica fora por alguns segundos. Um webhook PIX perdido nesse intervalo é coberto pela varredura periódica, a cada 25 minutos.
+A troca encerra o contêiner antigo antes de iniciar o novo, então a API fica fora por alguns segundos. Um webhook PIX perdido nesse intervalo é coberto pela varredura periódica, a cada 5 minutos.
 
 ### Etapa 6: primeira subida na VPS, sem acesso público
 
