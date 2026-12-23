@@ -84,7 +84,7 @@ O que a infra espera deste projeto; ao mudar um destes pontos, ajuste os dois re
 - a API atende na porta 5000, com o nome `unbot-api`, na rede Docker `edge-unbot`, sem publicar portas;
 - há um único proxy na frente, o Caddy, que informa o IP real do cliente;
 - `/health` responde sem consultar o Firestore, e `/metrics` e `/health?full=1` são bloqueados para fora;
-- nomes de métricas, eventos de `registrar_evento` e intervalos da checagem de PIX (5 min) e da oferta (12 h): os alertas dependem deles.
+- nomes de métricas, eventos de `registrar_evento` e o intervalo da checagem de PIX (5 min): os alertas dependem deles. O intervalo da oferta é livre no `/admin`: o alerta só dispara depois de 2 semanas sem coleta concluída.
 
 #### Deploy
 
