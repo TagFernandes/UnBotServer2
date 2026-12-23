@@ -290,8 +290,8 @@ class StartupCheckUnitTestCase(unittest.TestCase):
     def test_validar_inicializacao_ou_sair_aborta_com_exit_1_e_respeita_skip(self):
         env_falho = dict(self.env_valido, JWT_SECRET_KEY="")
         with patch.dict(os.environ, env_falho, clear=True):
-            with patch.object(startup_check, "CAMINHO_CONFIG_PADRAO", self.config_path), \
-                 patch.object(startup_check, "CAMINHO_OFERTA_PADRAO", self.oferta_path):
+            with patch.object(startup_check.caminhos, "config", return_value=self.config_path), \
+                 patch.object(startup_check.caminhos, "oferta", return_value=self.oferta_path):
                 with self.assertRaises(SystemExit) as ctx:
                     startup_check.validar_inicializacao_ou_sair(
                         contexto="teste",

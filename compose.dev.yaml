@@ -1,0 +1,17 @@
+# Desenvolvimento no Mac: docker compose -f compose.yaml -f compose.dev.yaml up --build
+# Porta 5001: no macOS, a 5000 costuma estar ocupada pelo AirPlay. Outra: UNBOT_PORT=8080 make dev
+services:
+  api:
+    build:
+      context: .
+      target: production
+    environment:
+      ENVIRONMENT: development
+      CORS_ORIGINS: http://localhost:5173
+    ports:
+      - "127.0.0.1:${UNBOT_PORT:-5001}:5000"
+    restart: "no"
+
+networks:
+  edge: !override
+    name: unbot-dev

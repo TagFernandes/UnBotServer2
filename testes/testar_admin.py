@@ -142,14 +142,12 @@ class AdminPanelTestCase(unittest.TestCase):
         # Isola arquivos de config, backups, oferta e logs
         self._orig_config_path = config_module.ARQUIVO_CONFIG
         self._orig_backup_dir = admin_module.BACKUP_DIR
-        self._orig_base_dir = admin_module.BASE_DIR
         self._orig_oferta_file = oferta_module.nome_arquivo
         self._orig_log_dir = telemetria_module.LOG_DIR
 
         config_module.ARQUIVO_CONFIG = os.path.join(self.tmp_dir, "config.txt")
         shutil.copy2(self._orig_config_path, config_module.ARQUIVO_CONFIG)
 
-        admin_module.BASE_DIR = self.tmp_dir
         admin_module.BACKUP_DIR = os.path.join(self.tmp_dir, "backups")
         bd_module.finalizar_execucao_job("pix", sucesso=True, timestamp=1700000000)
 
@@ -180,7 +178,6 @@ class AdminPanelTestCase(unittest.TestCase):
         bd_module.XPATH_TTL_SEGUNDOS = self._orig_xpath_ttl
         config_module.ARQUIVO_CONFIG = self._orig_config_path
         admin_module.BACKUP_DIR = self._orig_backup_dir
-        admin_module.BASE_DIR = self._orig_base_dir
         oferta_module.nome_arquivo = self._orig_oferta_file
         telemetria_module.LOG_DIR = self._orig_log_dir
         shutil.rmtree(self.tmp_dir, ignore_errors=True)

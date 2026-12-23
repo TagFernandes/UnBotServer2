@@ -17,6 +17,7 @@ _TEST_SQLITE_PATH = os.path.join(_TEST_TMP_DIR, "test_unbot.db")
 os.environ["LOKI_ENABLED"] = "false"
 os.environ["LOG_LEVEL"] = "ERROR"
 os.environ["SQLITE_PATH"] = _TEST_SQLITE_PATH
+os.environ["JWT_SECRET_KEY"] = "segredo-teste-premium-unbot-1234567890"
 os.environ.setdefault("FIREBASE_PROJECT_ID", "test-project")
 os.environ.setdefault("FIREBASE_CLIENT_EMAIL", "test@test-project.iam.gserviceaccount.com")
 os.environ.setdefault("FIREBASE_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\\nTEST\\n-----END PRIVATE KEY-----\\n")

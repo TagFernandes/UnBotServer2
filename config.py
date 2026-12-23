@@ -1,9 +1,23 @@
 import os
 import threading
 
+import caminhos
 from telemetria import logger
 
-ARQUIVO_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.txt")
+ARQUIVO_CONFIG = caminhos.config()
+try:
+    _chaves_novas = caminhos.preparar_config()
+    if _chaves_novas:
+        logger.info(
+            "config.txt em %s recebeu %s chave(s): %s",
+            ARQUIVO_CONFIG, len(_chaves_novas), ", ".join(_chaves_novas),
+            extra={"componente": "configuracao"},
+        )
+except OSError as _erro_config:
+    logger.error(
+        "Não foi possível preparar o config.txt em %s: %s", ARQUIVO_CONFIG, _erro_config,
+        extra={"componente": "configuracao"},
+    )
 
 _config_lock = threading.Lock()
 _config_cache = {"chave": None, "dados": None}

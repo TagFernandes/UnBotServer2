@@ -12,6 +12,7 @@ import firebase_admin
 from firebase_admin import credentials, firestore
 
 from telemetria import logger, monitorar_dependencia
+import caminhos
 import config
 
 # Garante leitura do .env mesmo quando bd.py é importado diretamente (scripts/testes)
@@ -66,8 +67,7 @@ except Exception as erro_firebase:
     raise
 
 # Configuração do SQLite (dados semestrais, transacionais e cache local de XPaths)
-_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SQLITE_PATH = os.getenv("SQLITE_PATH", os.path.join(_BASE_DIR, "data", "unbot.db"))
+SQLITE_PATH = caminhos.sqlite()
 
 XPATH_COLECAO_FIRESTORE = "xpaths"
 XPATH_DESCRICOES = {

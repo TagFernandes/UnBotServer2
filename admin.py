@@ -29,6 +29,7 @@ from flask_jwt_extended import (
 )
 
 import bd
+import caminhos
 import config
 import ListaOferta
 import pixCode
@@ -37,8 +38,7 @@ import startup_check
 import telemetria
 from telemetria import logger
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-BACKUP_DIR = os.path.join(BASE_DIR, "data", "backups")
+BACKUP_DIR = caminhos.backups()
 
 XPATH_CHAVES_PERMITIDAS = bd.XPATH_DESCRICOES
 

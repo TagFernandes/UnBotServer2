@@ -5,12 +5,12 @@ import sys
 
 from dotenv import load_dotenv
 
+import caminhos
 from telemetria import logger
 
 load_dotenv()
 
-_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SQLITE_PATH = os.getenv("SQLITE_PATH", os.path.join(_BASE_DIR, "data", "unbot.db"))
+SQLITE_PATH = caminhos.sqlite()
 
 TABELAS_RESET = ("tasks", "pedidos", "cupons", "saldos")
 

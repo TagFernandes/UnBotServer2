@@ -15,6 +15,10 @@ AUTH_TOKEN_PAGSEGURO=
 #Validade do codigo PIX em segundos (opcional; padrao 3600 = 1h)
 #PIX_EXPIRACAO_SEGUNDOS=3600
 
+#### Pasta dos arquivos gravados pelo servidor ####
+#Sem ela, config.txt, oferta.json, banco e logs ficam junto do código. No contêiner já vem definida (/data).
+#DATA_DIR=
+
 #### Banco de dados local (SQLite) ####
 #Caminho do arquivo SQLite para dados semestrais (saldos, tasks, pedidos, cupons) e cache de XPaths
 #SQLITE_PATH=./data/unbot.db
