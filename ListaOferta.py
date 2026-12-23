@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
 
+import caminhos
 import config
 from telemetria import logger, HORA_ATUALIZACAO_OFERTA, monitorar_dependencia
 
@@ -31,8 +32,7 @@ SIGAA_CONNECT_TIMEOUT = float(os.getenv("SIGAA_CONNECT_TIMEOUT", "5"))
 PAUSA_ENTRE_DEPARTAMENTOS = float(os.getenv("OFERTA_PAUSA_DEPARTAMENTO", "0.2"))
 MAX_TENTATIVAS_DEPARTAMENTO = 2
 
-_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-nome_arquivo = os.path.join(_BASE_DIR, "oferta.json")
+nome_arquivo = caminhos.oferta()
 
 _HEADERS_PADRAO = {
     "User-Agent": (

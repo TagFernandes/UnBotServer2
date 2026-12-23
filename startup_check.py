@@ -41,11 +41,10 @@ import time
 import uuid
 from urllib.parse import urlparse
 
+import caminhos
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CAMINHO_ENV_PADRAO = os.path.join(BASE_DIR, ".env")
-CAMINHO_CONFIG_PADRAO = os.path.join(BASE_DIR, "config.txt")
-CAMINHO_OFERTA_PADRAO = os.path.join(BASE_DIR, "oferta.json")
-CAMINHO_ULTIMO_BOOT_PADRAO = os.path.join(BASE_DIR, "data", ".ultimo_boot_diagnostico.json")
 
 # Dependências obrigatórias (nome_import, pacote_pip)
 DEPENDENCIAS_OBRIGATORIAS = (
@@ -154,12 +153,7 @@ def _obter_caminho_ultimo_boot() -> str:
     override = (os.getenv("STARTUP_CHECK_STATE_PATH") or "").strip()
     if override:
         return override
-    sqlite_path = (os.getenv("SQLITE_PATH") or "").strip()
-    if sqlite_path:
-        pasta = os.path.dirname(os.path.abspath(sqlite_path))
-        if pasta:
-            return os.path.join(pasta, ".ultimo_boot_diagnostico.json")
-    return CAMINHO_ULTIMO_BOOT_PADRAO
+    return os.path.join(os.path.dirname(os.path.abspath(caminhos.sqlite())), ".ultimo_boot_diagnostico.json")
 
 
 def _obter_campos_config():
@@ -726,8 +720,9 @@ def checar_parametros_env() -> dict:
 # Checagens individuais — config.txt
 # ---------------------------------------------------------------------------
 
-def checar_config_txt(caminho_config: str = CAMINHO_CONFIG_PADRAO) -> tuple[dict, str]:
+def checar_config_txt(caminho_config: str | None = None) -> tuple[dict, str]:
     """Valida config.txt e retorna (item_diagnostico, pix_gateway_efetivo)."""
+    caminho_config = caminho_config or caminhos.config()
     gateway_holder = {"gateway": "PAGBANK"}
 
     def _run():
@@ -819,7 +814,7 @@ def checar_config_txt(caminho_config: str = CAMINHO_CONFIG_PADRAO) -> tuple[dict
 
 def checar_sqlite() -> dict:
     def _run():
-        sqlite_path = os.getenv("SQLITE_PATH", os.path.join(BASE_DIR, "data", "unbot.db"))
+        sqlite_path = caminhos.sqlite()
         abs_path = os.path.abspath(sqlite_path)
         pasta = os.path.dirname(abs_path) or BASE_DIR
 
@@ -892,7 +887,7 @@ def checar_sqlite() -> dict:
 
 def checar_diretorios_e_disco() -> dict:
     def _run():
-        log_dir = os.getenv("LOG_DIR", os.path.join(BASE_DIR, "logs"))
+        log_dir = caminhos.logs()
         prom_dir = os.getenv(
             "PROMETHEUS_MULTIPROC_DIR",
             os.path.join(tempfile.gettempdir(), "prometheus_data_unbot_server")
@@ -900,7 +895,7 @@ def checar_diretorios_e_disco() -> dict:
             else "/tmp/prometheus_data_unbot_server",
         )
         data_dir = os.path.dirname(
-            os.path.abspath(os.getenv("SQLITE_PATH", os.path.join(BASE_DIR, "data", "unbot.db")))
+            os.path.abspath(caminhos.sqlite())
         )
 
         erros = []
@@ -952,7 +947,9 @@ def checar_diretorios_e_disco() -> dict:
     return _medir(_run)
 
 
-def checar_oferta_e_xpaths(caminho_oferta: str = CAMINHO_OFERTA_PADRAO) -> dict:
+def checar_oferta_e_xpaths(caminho_oferta: str | None = None) -> dict:
+    caminho_oferta = caminho_oferta or caminhos.oferta()
+
     def _run():
         avisos = []
         detalhes = []
@@ -978,7 +975,7 @@ def checar_oferta_e_xpaths(caminho_oferta: str = CAMINHO_OFERTA_PADRAO) -> dict:
                 )
 
         # xpaths_cache no SQLite (se existir)
-        sqlite_path = os.path.abspath(os.getenv("SQLITE_PATH", os.path.join(BASE_DIR, "data", "unbot.db")))
+        sqlite_path = os.path.abspath(caminhos.sqlite())
         if os.path.isfile(sqlite_path):
             try:
                 conn = sqlite3.connect(sqlite_path, timeout=3.0)
@@ -1027,7 +1024,7 @@ def checar_oferta_e_xpaths(caminho_oferta: str = CAMINHO_OFERTA_PADRAO) -> dict:
 
 def checar_runtime_jobs() -> dict:
     def _run():
-        sqlite_path = os.path.abspath(os.getenv("SQLITE_PATH", os.path.join(BASE_DIR, "data", "unbot.db")))
+        sqlite_path = os.path.abspath(caminhos.sqlite())
         if not os.path.isfile(sqlite_path):
             return _item(
                 "runtime_pix_job",
@@ -1523,12 +1520,17 @@ def executar_checagens(
     if modo not in ("boot", "local", "online"):
         raise ValueError(f"Modo de checagem inválido: {modo!r}")
 
-    caminho_config = caminho_config or CAMINHO_CONFIG_PADRAO
-    caminho_oferta = caminho_oferta or CAMINHO_OFERTA_PADRAO
-
     inicio_total = time.perf_counter()
     if carregar_env:
         _carregar_env_se_disponivel()
+
+    if caminho_config is None:
+        caminho_config = caminhos.config()
+        try:
+            caminhos.preparar_config()
+        except OSError:
+            pass  # checar_config_txt e checar_diretorios_e_disco mostram o problema
+    caminho_oferta = caminho_oferta or caminhos.oferta()
 
     itens: list[dict] = []
 

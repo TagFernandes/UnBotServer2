@@ -52,6 +52,46 @@ sudo systemctl restart unbotServer
 sudo journalctl -u unbotServer -f
 ```
 
+#### Contêiner
+
+É assim que o servidor roda na VPS. Requer Docker e um `.env` na raiz; use nele credenciais de **desenvolvimento**, porque um `.env` de produção mexe em dados e cobranças reais.
+
+```bash
+make dev     # sobe em http://localhost:5001
+make check   # suítes, imagem x86 e teste de subida sem internet
+make lock    # regera requirements.lock depois de mudar requirements.txt
+```
+
+* A imagem instala `requirements.lock` (versões exatas e com hash), não `requirements.txt`.
+* `config.txt`, `oferta.json`, banco, backups e logs ficam no volume `/data`. No primeiro boot, o `config.txt` do repositório é copiado para lá; depois disso, os valores são editados pelo `/admin` e o arquivo do repositório só acrescenta chaves novas.
+* No `.env`, coloque entre aspas simples valores com `$` ou `#` e a `FIREBASE_PRIVATE_KEY`, com `\n` escapado.
+* O stdout sai em JSON com matrícula, CPF, e-mail, nome e IP mascarados. O arquivo exibido no `/admin` continua completo.
+* Rode sempre uma única cópia: o SQLite e os locks não são compartilhados entre contêineres.
+
+#### Deploy
+
+```bash
+make deploy         # testa o commit atual, envia a imagem ao GHCR e troca a versão na VPS
+make rollback       # volta à versão anterior; repetir desfaz o rollback
+make deploy-ensaio  # ensaia os dois neste computador, sem conectar na VPS
+```
+
+O `make deploy` só aceita um commit que já esteja no GitHub, sem alterações pendentes. Ele testa a própria imagem x86 que será enviada. Na VPS, o contêiner antigo é encerrado antes de o novo iniciar, então a API fica fora por alguns segundos. Se a versão nova não responder em `/health?full=1`, a anterior volta sozinha.
+
+O rollback troca a imagem e o `compose.yaml`, mas **não desfaz mudanças no SQLite**: alterações no banco precisam funcionar também com a versão anterior.
+
+Preparo, uma única vez:
+
+1. **No Mac**, autorizar o envio ao GHCR:
+   ```bash
+   gh auth refresh -h github.com -s write:packages
+   gh auth token | docker login ghcr.io -u SEU_USUARIO --password-stdin
+   ```
+2. **Na VPS**, fazer `docker login ghcr.io` com um token que só tenha `read:packages`.
+3. **Na VPS**, criar `/opt/apps/unbot` e nela o `.env`, com permissão 600.
+
+O SSH usa o atalho `vps` do `~/.ssh/config`. Atalho, pasta e registro podem ser trocados pelas variáveis descritas em `ops/deploy.py`. Depois de editar o `.env` na VPS, aplique com `docker compose up -d` em `/opt/apps/unbot`.
+
 ### 5. Checagem de Inicialização e Diagnóstico (`startup_check.py`)
 
 Ao subir pelo Gunicorn (`gunicorn.conf.py` → `on_starting`) ou diretamente pelo `app.py`, `startup_check.py` executa uma validação **fail-fast**: o servidor só inicia se dependências, variáveis obrigatórias do `.env`, credenciais do Firebase (com 1 leitura real no Firestore), `config.txt` e diretórios locais (SQLite, `LOG_DIR`, `PROMETHEUS_MULTIPROC_DIR`) estiverem válidos.
@@ -78,11 +118,14 @@ No painel `/admin`, a aba **Diagnóstico** exibe o relatório do último boot, e
 Todos os testes em `testes/` rodam **100% offline** usando Firestore mockado em memória e SQLite temporário, sem tocar em produção nem em APIs externas. Execute cada suíte em seu próprio processo (para isolar os mocks de módulo):
 
 ```bash
+python testes/rodar_todos.py   # todas ao mesmo tempo
+
 python -m unittest testes/testar_premium.py -v
 python -m unittest testes/testar_admin.py -v
 python -m unittest testes/testar_pix_dual.py -v
 python -m unittest testes/testar_oferta.py -v
 python -m unittest testes/testar_startup_check.py -v
+python -m unittest testes/testar_conteiner.py -v
 
 # Regressão da validação local de senha no CAS/SIGAA (offline)
 python testes/testar_siloc.py
@@ -188,6 +231,7 @@ Centraliza logs estruturados (stdout + arquivo rotativo em `logs/unbot-server.lo
 | `PIX_EXPIRACAO_SEGUNDOS` | `3600` | Validade do QR Code PIX em segundos |
 | `PIX_TOLERANCIA_EXPIRACAO_SEGUNDOS` | `600` | Carência antes de cancelar PIX vencido na varredura automática |
 | `CORS_ORIGINS` | `https://unbot.com.br,https://www.unbot.com.br,http://localhost:5173` | Origens permitidas para a API cliente (não aplicado ao `/admin`) |
+| `DATA_DIR` | *(junto do código)* | Pasta de `config.txt`, `oferta.json`, banco, backups e logs (`/data` no contêiner) |
 | `SQLITE_PATH` | `./data/unbot.db` | Caminho do banco SQLite local |
 | `XPATH_TTL_SEGUNDOS` | `86400` | TTL do cache local de XPaths antes de reconsultar o Firestore |
 | `SIGAA_LOGIN_URL` | `https://sigaa.unb.br/` | URL inicial do login SIGAA/CAS |
@@ -202,6 +246,8 @@ Centraliza logs estruturados (stdout + arquivo rotativo em `logs/unbot-server.lo
 | `GUNICORN_TIMEOUT` | `60` | Timeout do worker (loga stack trace em caso de abort) |
 | `ENVIRONMENT` | `production` | Ambiente reportado em telemetria e checagens |
 | `LOG_LEVEL` | `INFO` | Nível de log (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `LOG_CONSOLE_JSON` | `false` | `true` emite o stdout em JSON com dados pessoais mascarados (ligado no contêiner) |
+| `GUNICORN_ACCESSLOG` | `-` | Destino do log de acesso do Gunicorn; vazio desliga (desligado no contêiner) |
 | `LOG_DIR` | `./logs` | Diretório do arquivo rotativo `unbot-server.log` |
 | `LOKI_ENABLED` / `LOKI_URL` | `false` / `http://localhost:3100/loki/api/v1/push` | Envio opcional de logs para Grafana Loki |
 | `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` | `false` / `localhost:4317` | Exportação opcional de traces OpenTelemetry |

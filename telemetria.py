@@ -37,6 +37,9 @@ from functools import wraps
 from dotenv import load_dotenv
 from prometheus_client import Counter, Gauge, Histogram
 
+import caminhos
+import mascara
+
 load_dotenv()
 
 # ---------------------------------------------------------------------------
@@ -48,7 +51,7 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOKI_URL = os.getenv("LOKI_URL", "http://localhost:3100/loki/api/v1/push")
 LOKI_ENABLED = os.getenv("LOKI_ENABLED", "false").lower() in ("1", "true", "yes")
 OTEL_ENABLED = os.getenv("OTEL_ENABLED", "false").lower() in ("1", "true", "yes")
-LOG_DIR = os.getenv("LOG_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs"))
+LOG_DIR = caminhos.logs()
 LOG_FILE_MAX_BYTES = int(os.getenv("LOG_FILE_MAX_BYTES", 20 * 1024 * 1024))
 LOG_FILE_BACKUPS = int(os.getenv("LOG_FILE_BACKUPS", 5))
 LOG_CONSOLE_JSON = os.getenv("LOG_CONSOLE_JSON", "false").lower() in ("1", "true", "yes")
@@ -156,8 +159,12 @@ class ConsoleFormatter(logging.Formatter):
 
 
 class JsonConsoleFormatter(logging.Formatter):
-    """Alternativa em JSON (LOG_CONSOLE_JSON=true), útil se um dia o promtail
-    ler o stdout dos containers/journal com parsing estruturado."""
+    """Uma linha JSON por log: arquivo local (completo) e, com LOG_CONSOLE_JSON=true,
+    stdout do contêiner, lido pela monitoração central (mascarar=True)."""
+
+    def __init__(self, mascarar=False):
+        super().__init__()
+        self.mascarar = mascarar
 
     def format(self, record):
         dados = {
@@ -172,6 +179,8 @@ class JsonConsoleFormatter(logging.Formatter):
         dados.update(_campos_extras(record))
         if record.exc_info:
             dados["stacktrace"] = "".join(traceback.format_exception(*record.exc_info))
+        if self.mascarar:
+            dados = mascara.dados(dados)
         return json.dumps(dados, ensure_ascii=False, default=str)
 
 
@@ -331,7 +340,7 @@ _handlers = []
 
 _console = logging.StreamHandler(sys.__stdout__)
 _console.setFormatter(
-    JsonConsoleFormatter()
+    JsonConsoleFormatter(mascarar=True)
     if LOG_CONSOLE_JSON
     else ConsoleFormatter(
         "%(asctime)s.%(msecs)03d %(levelname)-8s [%(name)s] %(module)s:%(lineno)d - %(message)s",
@@ -436,7 +445,9 @@ def handle_unhandled_exception(exc_type, exc_value, exc_traceback):
         exc_info=(exc_type, exc_value, exc_traceback),
         extra={"componente": "processo", "exception_type": exc_type.__name__},
     )
-    sys.__excepthook__(exc_type, exc_value, exc_traceback)
+    # No contêiner o traceback já saiu acima, mascarado; repeti-lo aqui exporia os dados.
+    if not LOG_CONSOLE_JSON:
+        sys.__excepthook__(exc_type, exc_value, exc_traceback)
 
 
 sys.excepthook = handle_unhandled_exception

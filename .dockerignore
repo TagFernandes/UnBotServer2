@@ -1,0 +1,12 @@
+# Lista de permissão: só entra o que está aqui. .env, bancos, logs e credenciais ficam sempre de fora.
+*
+!*.py
+!config.txt
+!requirements.lock
+!static
+!templates
+!testes
+**/__pycache__
+**/*.pyc
+**/.DS_Store
+**/.env*

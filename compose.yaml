@@ -1,0 +1,58 @@
+# Produção na VPS: só este arquivo e o .env ficam lá; o código vem na imagem.
+name: unbot
+
+services:
+  api:
+    image: ${UNBOT_IMAGE:-unbot-server:local}
+    env_file: ${UNBOT_ENV_FILE:-.env}
+    environment:
+      ENVIRONMENT: production
+      # SQLite e locks em /dev/shm: um contêiner e um worker. Nunca rodar duas cópias ao mesmo tempo.
+      GUNICORN_WORKERS: "1"
+      GUNICORN_BIND: 0.0.0.0:5000
+      DATA_DIR: /data
+      SQLITE_PATH: /data/unbot.db
+      LOG_DIR: /data/logs
+      # A monitoração central lê o stdout, com os dados pessoais mascarados.
+      LOKI_ENABLED: "false"
+      OTEL_ENABLED: "false"
+      CORS_ORIGINS: https://unbot.com.br,https://www.unbot.com.br
+    volumes:
+      - dados:/data
+    # Sem portas publicadas: só o Caddy da infra chega aqui, por esta rede.
+    networks:
+      edge:
+        aliases: [unbot-api]
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 256
+    # Acima dos 30 s que o Gunicorn dá às requisições em andamento.
+    stop_grace_period: 40s
+    # Sem full=1: Firestore fora do ar não significa contêiner quebrado.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/health', timeout=4)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+
+volumes:
+  dados:
+
+networks:
+  # Criada na VPS antes do primeiro deploy: docker network create edge-unbot
+  edge:
+    name: edge-unbot
+    external: true

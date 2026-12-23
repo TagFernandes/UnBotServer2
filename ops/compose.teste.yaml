@@ -1,0 +1,13 @@
+# Só para ops/testar_imagem.py: rede descartável e sem internet, nenhum serviço real é chamado.
+services:
+  api:
+    platform: linux/amd64
+    environment:
+      # Pula só a leitura no Firestore feita no boot; o script roda as checagens locais à parte.
+      SKIP_STARTUP_CHECK: "1"
+      DESATIVAR_THREAD_OFERTA: "1"
+    restart: "no"
+
+networks:
+  edge: !override
+    internal: true

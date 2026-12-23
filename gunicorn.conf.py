@@ -16,7 +16,8 @@ worker_tmp_dir = "/dev/shm"
 
 capture_output = True
 errorlog = "-"
-accesslog = "-"
+# GUNICORN_ACCESSLOG vazio desliga: no contêiner o app já registra cada requisição, sem o IP.
+accesslog = os.getenv("GUNICORN_ACCESSLOG", "-") or None
 loglevel = os.getenv("GUNICORN_LOGLEVEL", "info")
 # %(D)s = duração em microssegundos; sem isso não dá para ver requisição lenta
 # no log de acesso.

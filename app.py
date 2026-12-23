@@ -92,8 +92,9 @@ if os.environ.get("PROMETHEUS_MULTIPROC_DIR") is None:
 
 #Config servidor
 app = Flask(__name__)
+# Um único proxy na frente (Caddy). X-Forwarded-Prefix não é usado e o cliente poderia forjá-lo.
 app.wsgi_app = ProxyFix(
-    app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1
+    app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=0
 )
 
 # Origens autorizadas na API do cliente/site (separadas por vírgula no .env).
