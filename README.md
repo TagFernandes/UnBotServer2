@@ -126,6 +126,7 @@ python -m unittest testes/testar_pix_dual.py -v
 python -m unittest testes/testar_oferta.py -v
 python -m unittest testes/testar_startup_check.py -v
 python -m unittest testes/testar_conteiner.py -v
+python -m unittest testes/testar_metricas.py -v
 
 # Regressão da validação local de senha no CAS/SIGAA (offline)
 python testes/testar_siloc.py

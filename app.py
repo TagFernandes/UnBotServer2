@@ -128,7 +128,23 @@ if OTEL_ENABLED:
 
 # Antes esta variável se chamava `metrics` e era sobrescrita pela função de
 # rota `def metrics()` logo abaixo — o objeto do exporter ficava inacessível.
-prometheus_metrics = PrometheusMetrics(app, path=None, excluded_paths=['/metrics', '/health'])
+METODOS_HTTP = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
+
+def _molde_da_rota(requisicao):
+    """Rótulo das métricas: /admin/api/usuarios/<matricula>, nunca o endereço real.
+
+    O endereço real levaria a matrícula para o Prometheus e deixaria qualquer URL inventada criar séries sem
+    limite. Rotas que não existem ficam todas no mesmo valor.
+    """
+    return requisicao.url_rule.rule if requisicao.url_rule else "(inexistente)"
+
+
+_molde_da_rota.__name__ = "path"  # o exporter usa o nome da função como nome do rótulo
+
+prometheus_metrics = PrometheusMetrics(
+    app, path=None, excluded_paths=['/metrics', '/health'], group_by=_molde_da_rota,
+)
 try:
     prometheus_metrics.info(
         "unbot_server_info", "Informações do build do UnBot-Server",
@@ -247,6 +263,9 @@ def _identidade_opcional():
 @app.before_request
 def _inicio_requisicao():
     limpar_contexto()
+    # O método também é um rótulo e o cliente pode inventar qualquer um; os desconhecidos ficam só no log.
+    if request.method not in METODOS_HTTP:
+        request.prom_do_not_track = True
     g.request_id = request.headers.get("X-Request-ID") or novo_request_id()
     g.inicio = time.perf_counter()
     definir_contexto(
@@ -332,7 +351,7 @@ def _tratar_excecao_nao_capturada(erro):
     tipo = type(erro).__name__
     endpoint = request.endpoint or request.path
 
-    EXCECOES_NAO_TRATADAS.labels(endpoint=str(endpoint), tipo=tipo).inc()
+    EXCECOES_NAO_TRATADAS.labels(endpoint=request.endpoint or "(inexistente)", tipo=tipo).inc()
 
     try:
         corpo = corpo_seguro(request.get_json(silent=True))
