@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Publica o commit atual na VPS (make deploy) ou volta à versão anterior (make rollback).
+"""Envia a imagem do commit atual ao registro (make publicar), põe no ar na VPS (make deploy) ou volta à versão anterior (make rollback).
 
 O que roda na VPS está em ops/vps.sh. Configuração por variável de ambiente, todas opcionais:
-UNBOT_SSH (vps), UNBOT_PASTA (/opt/apps/unbot), UNBOT_REPOSITORIO (ghcr.io/tagfernandes/unbot-server) e
-UNBOT_ESPERA (90 segundos para o contêiner ficar saudável).
+UNBOT_SSH (vps), UNBOT_PASTA (/opt/apps/unbot), UNBOT_REPOSITORIO (ghcr.io/tagfernandes/unbot-server),
+UNBOT_ESPERA (90 segundos para o contêiner ficar saudável) e UNBOT_PLATAFORMA (linux/amd64).
 """
 import json
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -18,7 +17,7 @@ PASTA = os.getenv("UNBOT_PASTA", "/opt/apps/unbot")
 REPOSITORIO = os.getenv("UNBOT_REPOSITORIO", "ghcr.io/tagfernandes/unbot-server")
 ESPERA = os.getenv("UNBOT_ESPERA", "90")
 IMAGEM_LOCAL = "unbot-server:local"
-IMAGEM_NO_COMPOSE = "${UNBOT_IMAGE:-unbot-server:local}"
+PLATAFORMA = os.getenv("UNBOT_PLATAFORMA", "linux/amd64")
 
 
 def falhar(texto):
@@ -44,10 +43,10 @@ def ssh(comando, entrada, erro):
         falhar(erro)
 
 
-def na_vps(acao, erro):
+def na_vps(acao, erro, *args):
     with open(os.path.join(RAIZ, "ops", "vps.sh"), encoding="utf-8") as f:
         script = f.read()
-    ssh(f"sh -s -- {acao} {shlex.quote(PASTA)} {shlex.quote(ESPERA)}", script, erro)
+    ssh(f"sh -s -- {acao} {shlex.quote(PASTA)} {shlex.join([ESPERA, *args])}", script, erro)
 
 
 def conferir_commit():
@@ -78,41 +77,54 @@ def conferir_login():
         falhar(f"o Docker deste computador não está conectado a {servidor}; veja a seção Deploy do README")
 
 
-def publicar_imagem(commit):
-    """Envia a imagem testada e retorna a referência com digest, que não muda mais."""
-    revisao = ler("docker", "image", "inspect", IMAGEM_LOCAL, "--format",
-                  '{{index .Config.Labels "org.opencontainers.image.revision"}}')
-    if revisao != commit:
-        falhar(f"a imagem local é do commit {revisao[:7]}, não de {commit[:7]}")
-    if ler("git", "status", "--porcelain") or ler("git", "rev-parse", "HEAD") != commit:
-        falhar("o código mudou durante o build; rode de novo")
-    referencia = f"{REPOSITORIO}:{commit}"
-    ler("docker", "tag", IMAGEM_LOCAL, referencia)
-    r = subprocess.run(["docker", "push", referencia], cwd=RAIZ, capture_output=True, text=True)
-    digest = re.search(r"digest: (sha256:[0-9a-f]{64})", r.stdout)
-    if r.returncode or not digest:
+def ja_publicada(referencia, commit):
+    """A etiqueta do commit só é enviada depois das verificações; por isso, se existe, não precisa testar de novo."""
+    if subprocess.run(["docker", "pull", "--quiet", "--platform", PLATAFORMA, referencia], capture_output=True).returncode:
+        return False
+    return revisao_de(referencia) == commit
+
+
+def revisao_de(imagem):
+    return ler("docker", "image", "inspect", imagem, "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+
+
+def enviar(origem, destino):
+    ler("docker", "tag", origem, destino)
+    r = subprocess.run(["docker", "push", "--quiet", destino], cwd=RAIZ, capture_output=True, text=True)
+    if r.returncode:
         falhar(f"envio da imagem falhou: {(r.stderr or r.stdout).strip()[-600:]}")
-    return f"{referencia}@{digest.group(1)}"
 
 
-def compose_com_imagem(referencia):
-    with open(os.path.join(RAIZ, "compose.yaml"), encoding="utf-8") as f:
-        texto = f.read()
-    if texto.count(IMAGEM_NO_COMPOSE) != 1:
-        falhar("compose.yaml precisa ter a imagem do serviço api como " + IMAGEM_NO_COMPOSE)
-    return texto.replace(IMAGEM_NO_COMPOSE, referencia)
+def publicar_commit(commit):
+    """Deixa a imagem do commit no registro, testada, e a marca como a última. Retorna a referência."""
+    referencia = f"{REPOSITORIO}:{commit}"
+    if ja_publicada(referencia, commit):
+        print("Esta versão já foi testada e publicada.")
+    else:
+        rodar("make", "check", erro="verificações falharam; nada foi publicado e a produção não foi alterada")
+        if (revisao := revisao_de(IMAGEM_LOCAL)) != commit:
+            falhar(f"a imagem local é do commit {revisao[:7]}, não de {commit[:7]}")
+        if ler("git", "status", "--porcelain") or ler("git", "rev-parse", "HEAD") != commit:
+            falhar("o código mudou durante o build; rode de novo")
+        print("Enviando a imagem ao registro...")
+        enviar(IMAGEM_LOCAL, referencia)
+    enviar(referencia, f"{REPOSITORIO}:ultima")
+    return referencia
+
+
+def publicar():
+    commit = conferir_commit()
+    conferir_login()
+    publicar_commit(commit)
+    print(f"Publicada: {commit}\nA produção não mudou. Para pôr no ar: make deploy aqui, ou make up em {PASTA}, na VPS.")
 
 
 def deploy():
     commit = conferir_commit()
     conferir_login()
     na_vps("conferir", "a VPS não está pronta; nada foi alterado")
-    rodar("make", "check", erro="verificações falharam; a produção não foi alterada")
-    print("Enviando a imagem ao registro...")
-    referencia = publicar_imagem(commit)
-    ssh(f"umask 077 && cat > {shlex.quote(PASTA + '/compose.novo.yaml')}", compose_com_imagem(referencia),
-        "não foi possível enviar o compose.yaml; a produção não foi alterada")
-    na_vps("publicar", "deploy não concluído; veja a mensagem acima")
+    referencia = publicar_commit(commit)
+    na_vps("atualizar", "deploy não concluído; veja a mensagem acima", referencia)
 
 
 def rollback():
@@ -120,8 +132,8 @@ def rollback():
 
 
 if __name__ == "__main__":
-    acoes = {"deploy": deploy, "rollback": rollback}
+    acoes = {"publicar": publicar, "deploy": deploy, "rollback": rollback}
     if len(sys.argv) != 2 or sys.argv[1] not in acoes:
-        sys.exit("Uso: ops/deploy.py deploy|rollback")
+        sys.exit("Uso: ops/deploy.py publicar|deploy|rollback")
     sys.stdout.reconfigure(line_buffering=True)
     acoes[sys.argv[1]]()

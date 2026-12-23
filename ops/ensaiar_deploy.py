@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ensaia make deploy e make rollback neste computador, sem conectar na VPS nem no GHCR.
+"""Ensaia make publicar, make deploy, make rollback e o make up da VPS neste computador, sem conectar na VPS nem no GHCR.
 
 Um `ssh` falso roda os comandos num contêiner Linux que faz o papel da VPS; o registro é um contêiner local; e a
 imagem é um servidor mínimo que funciona, quebra ou adoece conforme o arquivo `modo` de cada commit. O deploy.py, o
@@ -36,6 +36,8 @@ http.server.ThreadingHTTPServer(("0.0.0.0", 5000), H).serve_forever()
 DOCKERFILE = '''FROM python:3.12-slim
 RUN useradd --system --uid 10001 app && install -d -o app -g app /data
 COPY servidor.py /servidor.py
+COPY compose.yaml ops/vps.sh /deploy/
+COPY ops/vps.mk /deploy/Makefile
 USER app
 ARG VERSAO MODO
 ENV VERSAO=$VERSAO MODO=$MODO
@@ -45,7 +47,7 @@ CMD ["python", "/servidor.py"]
 SSH_FALSO = '''#!/bin/sh
 for comando; do :; done
 exec docker run -i --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$ENSAIO_VPS:$ENSAIO_VPS" \\
-    -e COMPOSE_PROJECT_NAME="$ENSAIO_PROJETO" docker:cli sh -c "$comando"
+    -e COMPOSE_PROJECT_NAME="$ENSAIO_PROJETO" -e UNBOT_REPOSITORIO -e UNBOT_ESPERA "$ENSAIO_PROJETO-vps" sh -c "$comando"
 '''
 
 
@@ -72,9 +74,11 @@ class Ensaio:
         self.local = f"{PROJETO}:local"
         self.env = {**os.environ, "PATH": bin_ + os.pathsep + os.environ["PATH"], "ENSAIO_VPS": self.vps,
                     "ENSAIO_PROJETO": PROJETO, "UNBOT_SSH": "vps-falsa", "UNBOT_PASTA": self.vps,
-                    "UNBOT_REPOSITORIO": self.repositorio, "UNBOT_ESPERA": "25"}
+                    "UNBOT_REPOSITORIO": self.repositorio, "UNBOT_ESPERA": "25",
+                    "UNBOT_PLATAFORMA": exigir("docker", "version", "-f", "{{.Server.Os}}/{{.Server.Arch}}")}
+        exigir("docker", "build", "-q", "-t", f"{PROJETO}-vps", "-", input="FROM docker:cli\nRUN apk add --no-cache make\n")
 
-        for nome in ("compose.yaml", "ops/vps.sh", "ops/deploy.py"):
+        for nome in ("compose.yaml", "ops/vps.sh", "ops/vps.mk", "ops/deploy.py"):
             shutil.copy(os.path.join(RAIZ, nome), os.path.join(self.repo, nome))
         # Só o nome da imagem local muda, para o ensaio nunca trocar a unbot-server:local verdadeira.
         self.escrever("ops/deploy.py", self.ler("ops/deploy.py").replace('IMAGEM_LOCAL = "unbot-server:local"',
@@ -109,6 +113,11 @@ class Ensaio:
 
     def acao(self, nome, **extra):
         r = executar(sys.executable, "ops/deploy.py", nome, cwd=self.repo, env={**self.env, **extra})
+        return r.returncode, r.stdout + r.stderr
+
+    def na_vps(self, comando):
+        """Como quem digita dentro da VPS."""
+        r = executar("ssh", "vps-falsa", f"cd {self.vps} && {comando}", env=self.env)
         return r.returncode, r.stdout + r.stderr
 
     def conteineres(self, *filtros):
@@ -185,12 +194,37 @@ def ensaiar(e):
     codigo, saida = e.acao("rollback")
     conferir(not codigo and e.no_ar() == v1, "e o caminho de volta continua valendo", saida)
 
+    e.git("checkout", "-q", "main")
+    v3 = e.versao("ok")
+    codigo, saida = e.acao("publicar")
+    conferir(not codigo and e.no_ar() == v1, "make publicar não muda a produção", saida)
+    codigo, saida = e.na_vps("make up")
+    conferir(not codigo and e.no_ar() == v3, "make up na VPS põe no ar a última publicada", saida)
+    codigo, saida = e.na_vps("make rollback")
+    conferir(not codigo and e.no_ar() == v1, "make rollback na VPS", saida)
+    e.escrever("Makefile", e.ler("Makefile").replace("check:\n", "check:\n\t@echo TESTOU\n"))
+    v4 = e.versao("ok")
+    codigo, saida = e.acao("publicar")
+    conferir(not codigo and "TESTOU" in saida, "publicar versão nova roda os testes", saida)
+    codigo, saida = e.acao("deploy")
+    conferir(not codigo and e.no_ar() == v4 and "TESTOU" not in saida, "make deploy aproveita a imagem já publicada", saida)
+    codigo, saida = e.na_vps(f"make up VERSAO={v2}")
+    conferir(not codigo and e.no_ar() == v2, "make up VERSAO=<commit> escolhe a versão", saida)
+    codigo, saida = e.na_vps(f"make up VERSAO={'0' * 40}")
+    conferir(codigo and "não foi possível baixar" in saida and e.no_ar() == v2, "versão que não existe é recusada", saida)
+    e.versao("quebra")
+    e.acao("publicar")
+    codigo, saida = e.na_vps("make up")
+    conferir(codigo and "a anterior continua no ar" in saida and e.no_ar() == v2, "make up com versão quebrada volta sozinho", saida)
+    codigo, saida = e.na_vps("make rollback")
+    conferir(not codigo and e.no_ar() == v4, "e o rollback continua valendo", saida)
+
     trava = exigir("docker", "run", "-d", "--rm", "-v", f"{e.vps}:{e.vps}", "docker:cli", "flock", f"{e.vps}/.trava", "sleep", "60")
     try:
         time.sleep(1)
         codigo, saida = e.acao("rollback")
         # No Docker Desktop a trava pode não atravessar a pasta compartilhada; na VPS o disco é local.
-        conferir(codigo and "em andamento" in saida and e.no_ar() == v1, "dois deploys ao mesmo tempo são recusados", saida)
+        conferir(codigo and "em andamento" in saida and e.no_ar() == v4, "dois deploys ao mesmo tempo são recusados", saida)
     finally:
         executar("docker", "rm", "-f", trava)
 

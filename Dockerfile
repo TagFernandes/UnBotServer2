@@ -18,6 +18,9 @@ CMD ["python", "testes/rodar_todos.py"]
 
 FROM base AS production
 ENV DATA_DIR=/data LOG_CONSOLE_JSON=true GUNICORN_ACCESSLOG=
+# O que a VPS usa para trocar de versão; ela tira daqui, sem precisar do repositório.
+COPY compose.yaml ops/vps.sh /deploy/
+COPY ops/vps.mk /deploy/Makefile
 USER app
 EXPOSE 5000
 # No fim: muda a cada commit e, declarado antes, invalidaria o cache das camadas acima.

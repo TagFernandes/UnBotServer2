@@ -1,8 +1,9 @@
 #!/bin/sh
-# Parte do deploy que roda na VPS, enviada por SSH pelo ops/deploy.py; nada disto fica instalado lá.
-#   vps.sh conferir PASTA | publicar PASTA ESPERA | voltar PASTA ESPERA
+# Parte do deploy que roda na VPS: enviada por SSH pelo ops/deploy.py ou chamada pelo make up de lá (ops/vps.mk).
+#   vps.sh conferir PASTA | atualizar PASTA ESPERA IMAGEM | voltar PASTA ESPERA
 #
-# Em PASTA ficam: .env, compose.yaml (no ar), compose.anterior.yaml (para o rollback) e deploy.log.
+# Em PASTA ficam: .env, compose.yaml (no ar), compose.anterior.yaml (para o rollback), deploy.log, Makefile e este script.
+# O compose, o Makefile e o script vêm de /deploy, dentro da imagem.
 # Cada compose já traz a imagem exata, com digest: o par compose + imagem volta junto.
 set -eu
 
@@ -81,13 +82,30 @@ conferir() {
     [ "$(stat -c %a "$pasta/.env")" = 600 ] || falhar "$pasta/.env precisa de permissão 600 (chmod 600)"
 }
 
-publicar() {
-    [ -s "$pasta/compose.novo.yaml" ] || falhar "compose.novo.yaml não chegou à VPS"
+# Baixa a imagem pedida (repositório:etiqueta) e tira dela o compose, já com a referência exata.
+preparar() {
+    repositorio=${1%:*}
+    dizer "Baixando $1..."
+    docker pull --quiet "$1" >/dev/null </dev/null ||
+        falhar "não foi possível baixar a imagem; confira se a versão foi publicada e o docker login na VPS"
+    commit=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1")
+    digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" | grep "^$repositorio@sha256:" | head -n 1)
+    [ -n "$commit" ] && [ -n "$digest" ] || falhar "a imagem não informa o commit ou o digest"
+    rm -rf "$pasta/.nova"
+    id=$(docker create "$1")
+    docker cp -q "$id:/deploy" "$pasta/.nova" 2>>"$log" || true
+    docker rm "$id" >/dev/null
+    [ -s "$pasta/.nova/compose.yaml" ] || falhar "esta imagem é anterior ao make up; para voltar a ela, use o rollback"
+    sed "s|\${UNBOT_IMAGE:-unbot-server:local}|$repositorio:$commit@${digest#*@}|" "$pasta/.nova/compose.yaml" >"$pasta/compose.novo.yaml"
+}
+
+atualizar() {
+    preparar "$1"
     docker network inspect edge-unbot >/dev/null 2>&1 || docker network create edge-unbot >/dev/null
     compose compose.novo.yaml config --quiet || falhar "compose.yaml ou .env inválido"
     nova=$(imagem_de compose.novo.yaml)
-    dizer "Baixando ${nova%@*}..."
-    compose compose.novo.yaml pull --quiet || falhar "não foi possível baixar a imagem; confira o docker login na VPS"
+    case "$nova" in "$repositorio:$commit@"*) ;; *) falhar "o compose.yaml da imagem não tem o lugar da imagem" ;; esac
+    compose compose.novo.yaml pull --quiet || falhar "não foi possível baixar a imagem"
     trocar compose.novo.yaml
     atual=
     [ ! -f "$pasta/compose.yaml" ] || atual=$(imagem_de compose.yaml)
@@ -100,6 +118,11 @@ publicar() {
     if [ -f "$pasta/compose.anterior.yaml" ]; then
         limpar_imagens "$nova" "$(imagem_de compose.anterior.yaml)"
     fi
+    # Só depois de dar certo, e com mv, que não altera o script em execução.
+    for arquivo in vps.sh Makefile; do
+        mv "$pasta/.nova/$arquivo" "$pasta/$arquivo"
+    done
+    rm -rf "$pasta/.nova"
     dizer "No ar: ${nova%@*}"
 }
 
@@ -131,7 +154,7 @@ principal() {
     : >"$log"
     trap '' HUP PIPE
     case "$acao" in
-        publicar) publicar ;;
+        atualizar) atualizar "$4" ;;
         voltar) voltar ;;
         *) falhar "ação desconhecida: $acao" ;;
     esac

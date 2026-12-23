@@ -1,4 +1,4 @@
-.PHONY: lock test image check dev deploy rollback deploy-ensaio
+.PHONY: lock test image check dev publicar deploy rollback deploy-ensaio
 
 PLATFORM := linux/amd64
 REVISION := $(shell git rev-parse HEAD)
@@ -24,7 +24,11 @@ check: test image
 dev:
 	docker compose -f compose.yaml -f compose.dev.yaml up --build
 
-# Testa o commit atual, envia a imagem e troca a versão na VPS.
+# Testa o commit atual e envia a imagem ao GHCR, sem acessar a VPS. Lá, make up põe no ar.
+publicar:
+	@python3 ops/deploy.py publicar
+
+# O mesmo que publicar e, em seguida, troca a versão na VPS. Se a imagem já foi publicada, só troca.
 deploy:
 	@python3 ops/deploy.py deploy
 

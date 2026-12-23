@@ -6,6 +6,9 @@
 !static
 !templates
 !testes
+!compose.yaml
+!ops/vps.sh
+!ops/vps.mk
 **/__pycache__
 **/*.pyc
 **/.DS_Store

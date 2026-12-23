@@ -89,12 +89,24 @@ O que a infra espera deste projeto; ao mudar um destes pontos, ajuste os dois re
 #### Deploy
 
 ```bash
-make deploy         # testa o commit atual, envia a imagem ao GHCR e troca a versão na VPS
+make check          # testa o código e gera a imagem, só neste computador
+make publicar       # testa o commit atual e envia a imagem ao GHCR; a produção não muda
+make deploy         # o mesmo e, em seguida, troca a versão na VPS; se já foi publicada, só troca
 make rollback       # volta à versão anterior; repetir desfaz o rollback
-make deploy-ensaio  # ensaia os dois neste computador, sem conectar na VPS
+make deploy-ensaio  # ensaia tudo neste computador, sem conectar na VPS
 ```
 
-O `make deploy` só aceita um commit que já esteja no GitHub, sem alterações pendentes. Ele testa a própria imagem x86 que será enviada. Na VPS, o contêiner antigo é encerrado antes de o novo iniciar, então a API fica fora por alguns segundos. Se a versão nova não responder em `/health?full=1`, a anterior volta sozinha.
+Na VPS, em `/opt/apps/unbot`:
+
+```bash
+make up                            # põe no ar a última imagem publicada
+make up VERSAO=<commit completo>   # põe no ar uma versão específica
+make rollback                      # volta à versão anterior
+```
+
+O `Makefile` e o script da VPS vêm dentro da imagem e são atualizados a cada troca; o primeiro `make deploy` os instala. A VPS não precisa do repositório. Depois de um rollback, `make up` volta a pôr no ar a última publicada.
+
+O `make publicar` e o `make deploy` só aceitam um commit que já esteja no GitHub, sem alterações pendentes. Eles testam a própria imagem x86 que será enviada. Na VPS, o contêiner antigo é encerrado antes de o novo iniciar, então a API fica fora por alguns segundos. Se a versão nova não responder em `/health?full=1`, a anterior volta sozinha.
 
 O rollback troca a imagem e o `compose.yaml`, mas **não desfaz mudanças no SQLite**: alterações no banco precisam funcionar também com a versão anterior.
 
