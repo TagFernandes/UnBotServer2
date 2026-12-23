@@ -68,6 +68,30 @@ make lock    # regera requirements.lock depois de mudar requirements.txt
 * O stdout sai em JSON com matrícula, CPF, e-mail, nome e IP mascarados. O arquivo exibido no `/admin` continua completo.
 * Rode sempre uma única cópia: o SQLite e os locks não são compartilhados entre contêineres.
 
+#### Deploy
+
+```bash
+make deploy         # testa o commit atual, envia a imagem ao GHCR e troca a versão na VPS
+make rollback       # volta à versão anterior; repetir desfaz o rollback
+make deploy-ensaio  # ensaia os dois neste computador, sem conectar na VPS
+```
+
+O `make deploy` só aceita um commit que já esteja no GitHub, sem alterações pendentes. Ele testa a própria imagem x86 que será enviada. Na VPS, o contêiner antigo é encerrado antes de o novo iniciar, então a API fica fora por alguns segundos. Se a versão nova não responder em `/health?full=1`, a anterior volta sozinha.
+
+O rollback troca a imagem e o `compose.yaml`, mas **não desfaz mudanças no SQLite**: alterações no banco precisam funcionar também com a versão anterior.
+
+Preparo, uma única vez:
+
+1. **No Mac**, autorizar o envio ao GHCR:
+   ```bash
+   gh auth refresh -h github.com -s write:packages
+   gh auth token | docker login ghcr.io -u SEU_USUARIO --password-stdin
+   ```
+2. **Na VPS**, fazer `docker login ghcr.io` com um token que só tenha `read:packages`.
+3. **Na VPS**, criar `/opt/apps/unbot` e nela o `.env`, com permissão 600.
+
+O SSH usa o atalho `vps` do `~/.ssh/config`. Atalho, pasta e registro podem ser trocados pelas variáveis descritas em `ops/deploy.py`. Depois de editar o `.env` na VPS, aplique com `docker compose up -d` em `/opt/apps/unbot`.
+
 ### 5. Checagem de Inicialização e Diagnóstico (`startup_check.py`)
 
 Ao subir pelo Gunicorn (`gunicorn.conf.py` → `on_starting`) ou diretamente pelo `app.py`, `startup_check.py` executa uma validação **fail-fast**: o servidor só inicia se dependências, variáveis obrigatórias do `.env`, credenciais do Firebase (com 1 leitura real no Firestore), `config.txt` e diretórios locais (SQLite, `LOG_DIR`, `PROMETHEUS_MULTIPROC_DIR`) estiverem válidos.

@@ -1,6 +1,6 @@
 # Plano: contêiner e deploy do UnBot
 
-Escrito em 23/12/2026, sobre o commit `56788b7`. **Status: etapas 1 a 4 implementadas e validadas no Mac em 23/12/2026; etapas 5 a 7 pendentes.**
+Escrito em 23/12/2026, sobre o commit `56788b7`. **Status: etapas 1 a 5 implementadas e validadas no Mac em 23/12/2026; etapas 6 e 7 pendentes. O deploy foi ensaiado com uma VPS falsa e ainda não rodou na VPS nem no GHCR.**
 
 Este repositório é público: não registrar aqui IPs, senhas, tokens nem dados de usuários.
 
@@ -101,6 +101,8 @@ Rodar a API do UnBot em contêiner numa VPS compartilhada com outros projetos, c
 4. Por SSH: enviar o `compose.yaml`, baixar a imagem, trocar o contêiner e esperar ficar saudável.
 5. Conferir `/health?full=1` por dentro do contêiner e o commit em execução.
 6. Se falhar, voltar à imagem anterior e terminar com erro.
+
+A VPS guarda o `compose.yaml` no ar e o anterior, cada um com a imagem exata (tag e digest). As imagens mais antigas são apagadas da VPS e continuam no GHCR.
 
 `make rollback` volta à versão anterior. Isso troca só a imagem: mudanças no SQLite precisam continuar compatíveis com a versão anterior.
 

@@ -1,4 +1,4 @@
-.PHONY: lock test image check dev
+.PHONY: lock test image check dev deploy rollback deploy-ensaio
 
 PLATFORM := linux/amd64
 REVISION := $(shell git rev-parse HEAD)
@@ -23,3 +23,15 @@ check: test image
 
 dev:
 	docker compose -f compose.yaml -f compose.dev.yaml up --build
+
+# Testa o commit atual, envia a imagem e troca a versão na VPS.
+deploy:
+	@python3 ops/deploy.py deploy
+
+# Volta à versão anterior na VPS, sem novo build. O SQLite não volta.
+rollback:
+	@python3 ops/deploy.py rollback
+
+# Ensaia deploy e rollback neste computador, sem conectar na VPS.
+deploy-ensaio:
+	python3 ops/ensaiar_deploy.py
