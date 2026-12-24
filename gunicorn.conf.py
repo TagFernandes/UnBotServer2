@@ -3,6 +3,7 @@
 
 import os
 import shutil
+import sys
 
 worker_class = os.getenv("GUNICORN_WORKER_CLASS", "gthread")
 workers = int(os.getenv("GUNICORN_WORKERS", 1))
@@ -61,16 +62,37 @@ def on_starting(server):
     except Exception as erro:
         server.log.error("Não foi possível limpar %s: %s", PROMETHEUS_MULTIPROC_DIR, erro)
 
-    import startup_check
+    _checar_inicializacao_em_outro_processo(server)
 
-    def _log_gunicorn(nivel, mensagem):
-        fn = getattr(server.log, nivel, server.log.info)
-        fn("%s", mensagem)
 
-    startup_check.validar_inicializacao_ou_sair(
-        contexto="gunicorn",
-        logger_callback=_log_gunicorn,
-    )
+def _checar_inicializacao_em_outro_processo(server):
+    """Roda a checagem num processo que termina antes de os workers nascerem.
+
+    Ela consulta o Firestore por gRPC, que depois de usado pode segurar um fork por até 60 s
+    esperando as próprias threads: no master, isso atrasava a criação do worker e o deploy era
+    recusado por demora. Aqui o master nunca chega a carregar o gRPC."""
+    pid = os.fork()
+    if pid == 0:
+        codigo = 1
+        try:
+            import startup_check
+
+            startup_check.validar_inicializacao_ou_sair(
+                contexto="gunicorn",
+                logger_callback=lambda nivel, mensagem: getattr(server.log, nivel, server.log.info)("%s", mensagem),
+            )
+            codigo = 0
+        except SystemExit:
+            pass  # reprovada: o relatório já foi registrado
+        except BaseException as erro:
+            server.log.exception("Checagem de inicialização falhou: %s", erro)
+        finally:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(codigo)
+
+    if os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) != 0:
+        sys.exit(1)
 
 
 def child_exit(server, worker):

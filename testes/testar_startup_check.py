@@ -319,13 +319,28 @@ class StartupCheckUnitTestCase(unittest.TestCase):
             gconf = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(gconf)
 
-        server = MagicMock()
-        with patch.object(startup_check, "validar_inicializacao_ou_sair") as mock_validar:
-            gconf.PROMETHEUS_MULTIPROC_DIR = self.prom_dir
-            gconf.on_starting(server)
-            mock_validar.assert_called_once()
-            _, kwargs = mock_validar.call_args
-            self.assertEqual(kwargs.get("contexto"), "gunicorn")
+        # Roda num processo filho, para o master não carregar o gRPC antes de criar os workers
+        rastro = os.path.join(self.prom_dir, "..", "rastro_on_starting.txt")
+
+        def aprovar(**kwargs):
+            with open(rastro, "w", encoding="utf-8") as f:
+                f.write(f"{os.getpid()} {kwargs['contexto']}")
+
+        gconf.PROMETHEUS_MULTIPROC_DIR = self.prom_dir
+        with patch.object(startup_check, "validar_inicializacao_ou_sair", side_effect=aprovar):
+            gconf.on_starting(MagicMock())
+        with open(rastro, encoding="utf-8") as f:
+            pid, contexto = f.read().split()
+        os.remove(rastro)
+        self.assertEqual(contexto, "gunicorn")
+        self.assertNotEqual(int(pid), os.getpid())
+
+        # Reprovada ou com falha inesperada: o master encerra sem subir workers
+        for falha in (SystemExit(1), RuntimeError("simulado")):
+            with patch.object(startup_check, "validar_inicializacao_ou_sair", side_effect=falha), \
+                 self.assertRaises(SystemExit) as ctx:
+                gconf.on_starting(MagicMock())
+            self.assertEqual(ctx.exception.code, 1)
 
 
 class AdminDiagnosticoEndpointTestCase(unittest.TestCase):
