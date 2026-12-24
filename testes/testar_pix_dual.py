@@ -239,6 +239,15 @@ class TestPixDualGateway(unittest.TestCase):
             kwargs = mock_create.call_args.kwargs
             self.assertEqual(kwargs["payment_method_data"]["billing_details"]["email"], "211000001@aluno.unb.br")
 
+            # A API da Stripe (2026-09-30.endive em diante) recusa payment_method_types
+            self.assertNotIn("payment_method_types", kwargs)
+            self.assertEqual(
+                kwargs["automatic_payment_methods"],
+                {"enabled": True, "allow_redirects": "never"},
+            )
+            self.assertEqual(kwargs["payment_method_data"]["type"], "pix")
+            self.assertTrue(kwargs["confirm"])
+
             # Confere coluna gateway salva no SQLite
             pedido = bd.getPedidoPixPorIdBD("pi_stripe_001")
             self.assertIsNotNone(pedido)

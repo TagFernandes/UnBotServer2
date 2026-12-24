@@ -174,7 +174,10 @@ def createPIX(botPrice, cpf, usuario=None):
             intent = stripe.PaymentIntent.create(
                 amount=centavos,
                 currency="brl",
-                payment_method_types=["pix"],
+                # A API 2026-09-30.endive removeu payment_method_types: os métodos vêm do
+                # painel da Stripe, onde o PIX precisa estar ativo. Quem fixa o PIX aqui é
+                # payment_method_data; "never" dispensa return_url na confirmação pelo servidor.
+                automatic_payment_methods={"enabled": True, "allow_redirects": "never"},
                 payment_method_data={"type": "pix", "billing_details": detalhes},
                 payment_method_options={"pix": {"expires_after_seconds": EXPIRACAO_PIX_SEGUNDOS}},
                 confirm=True,
