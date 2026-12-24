@@ -3,6 +3,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -835,6 +836,82 @@ class TestPremiumLogicAndFixes(unittest.TestCase):
         pedido_final = bd.getPedidoPorOrderOuReferenceBD(order_id="ORDE_CARD_TIMEOUT")
         self.assertIsNotNone(pedido_final)
         self.assertEqual(pedido_final["status"], "paid")
+
+    def _comprar_cartao(self, **extra):
+        return self.client.post(
+            "/CardPaymentController",
+            json={
+                "quantity": 1, "totalPrice": 9.9, "encryptedCard": "ENC",
+                "cardHolder": "Aluno", "cpf": "12345678909", **extra,
+            },
+            headers=self._auth_headers("111"),
+        )
+
+    @staticmethod
+    def _resposta_cartao(order_id, status):
+        resp = MagicMock(status_code=201)
+        resp.json.return_value = {"id": order_id, "charges": [{"status": status}]}
+        return resp
+
+    def test_cartao_em_analise_bloqueia_nova_cobranca_ate_o_desfecho(self):
+        self._seed_saldo("111", bot=1, premium=0)
+        self._seed_cupom("CUPCARD", desconto=50, quantidade=1)
+        with patch.object(app_module.requests, "post", return_value=self._resposta_cartao("ORDE_C1", "IN_ANALYSIS")):
+            self.assertEqual(self._comprar_cartao().status_code, 202)
+
+        # Em análise, ou sem resposta do PagBank: não cobra de novo e devolve o cupom
+        for consulta in ({"status": "pending"}, "erro"):
+            with patch.object(pixCode, "getPaymentPix", return_value=consulta), \
+                 patch.object(app_module.requests, "post") as mock_post:
+                r = self._comprar_cartao(totalPrice=4.95, coupon="CUPCARD")
+                self.assertEqual(r.status_code, 409)
+                mock_post.assert_not_called()
+            self.assertEqual(bd.getCupomDiscount("CUPCARD"), 50)
+
+        # Recusada: libera nova tentativa
+        with patch.object(pixCode, "getPaymentPix", return_value={"status": "cancelado"}), \
+             patch.object(app_module.requests, "post", return_value=self._resposta_cartao("ORDE_C2", "IN_ANALYSIS")):
+            self.assertEqual(self._comprar_cartao().status_code, 202)
+        self.assertEqual(bd.getPedidoPorOrderOuReferenceBD(order_id="ORDE_C1")["status"], "cancelado")
+
+        # Aprovada: ativa o Premium sem cobrar de novo
+        with patch.object(pixCode, "getPaymentPix", return_value={"status": "pago"}), \
+             patch.object(app_module.requests, "post") as mock_post:
+            self.assertEqual(self._comprar_cartao().status_code, 400)
+            mock_post.assert_not_called()
+        self.assertTrue(self._get_saldo("111")["premium"])
+
+    def test_cartao_sem_resposta_bloqueia_por_tempo_limitado(self):
+        self._seed_saldo("111", bot=1, premium=0)
+        with patch.object(app_module.requests, "post", side_effect=app_module.requests.Timeout("simulado")) as mock_post:
+            self.assertEqual(self._comprar_cartao().status_code, 500)
+            self.assertEqual(self._comprar_cartao().status_code, 409)
+            self.assertEqual(mock_post.call_count, 1)
+
+        depois = time.time() + bd.CARTAO_SEM_RESPOSTA_BLOQUEIO_SEGUNDOS + 1
+        with patch.object(bd.time, "time", return_value=depois):
+            self.assertEqual(bd.reservarPedidoCartaoBD("111", 9.9, "unbot-card-111-0-abc")[1], "ok")
+
+    def test_cartao_envio_duplicado_durante_a_cobranca_cobra_uma_vez(self):
+        self._seed_saldo("111", bot=1, premium=0)
+        repetidas = []
+
+        def post_lento(*args, **kwargs):
+            repetidas.append(self._comprar_cartao().status_code)
+            return self._resposta_cartao("ORDE_UNICA", "PAID")
+
+        with patch.object(app_module.requests, "post", side_effect=post_lento) as mock_post:
+            self.assertEqual(self._comprar_cartao().status_code, 200)
+            self.assertEqual(mock_post.call_count, 1)
+        self.assertEqual(repetidas, [409])
+        self.assertEqual(bd.reservarPedidoCartaoBD("111", 9.9, "unbot-card-111-0-abc"), (None, "ja_premium"))
+
+    def test_cartao_erro_apos_a_cobranca_mantem_pedido_pendente(self):
+        self._seed_saldo("111", bot=1, premium=0)
+        with patch.object(app_module.requests, "post", return_value=self._resposta_cartao("ORDE_ERRO", "PAID")), \
+             patch.object(app_module, "confirmarEAtivarPremiumPedidoBD", side_effect=RuntimeError("banco ocupado")):
+            self.assertEqual(self._comprar_cartao().status_code, 500)
+        self.assertEqual(bd.getPedidoPorOrderOuReferenceBD(order_id="ORDE_ERRO")["status"], "pending")
 
     def test_cartao_em_analise_recuperado_pela_varredura_periodica(self):
         self._seed_saldo("111", bot=1, premium=0)

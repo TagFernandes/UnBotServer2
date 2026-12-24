@@ -456,5 +456,151 @@ class TestPixDualGateway(unittest.TestCase):
             mock_st.assert_called_once()
 
 
+    # --- Proteção contra pagamento em dobro -------------------------------
+
+    def _pedir_pix(self, matricula="211000001", preco=9.9, **extra):
+        return self.client.post(
+            "/PixPaymentController",
+            headers={"Authorization": f"Bearer {self._token_aluno(matricula)}"},
+            json={"quantity": 1, "totalPrice": preco, "cpf": "12345678909", **extra},
+        )
+
+    def _pagar_cartao(self, matricula="211000001"):
+        return self.client.post(
+            "/CardPaymentController",
+            headers={"Authorization": f"Bearer {self._token_aluno(matricula)}"},
+            json={
+                "quantity": 1, "totalPrice": 9.9, "encryptedCard": "ENC",
+                "cardHolder": "Aluno", "cpf": "12345678909",
+            },
+        )
+
+    def _pix_aberto(self, pix_id="pi_antigo", cupom="", valor=9.9):
+        bd.adicionarPedidoBD(
+            "pix", "211000001", valor, status="pending", pixID=pix_id, numBots="premium", cupom=cupom, gateway="stripe",
+        )
+
+    def _status(self, pix_id):
+        return bd.getPedidoPixPorIdBD(pix_id)["status"]
+
+    def _stripe(self, cancelar=None, situacao="requires_action"):
+        """Stripe simulada: `cancelar` é o retorno ou a exceção de cancel; `situacao`, o status consultado."""
+        opcoes = {"side_effect": cancelar} if isinstance(cancelar, Exception) else {"return_value": cancelar}
+        return (
+            patch("pixCode_stripe.stripe.PaymentIntent.cancel", **opcoes),
+            patch("pixCode_stripe.stripe.PaymentIntent.retrieve", return_value={"status": situacao}),
+        )
+
+    NOVO_PIX = {"id": "pi_novo", "Pix_Code": "EMV_NOVO", "QR_Code": "", "tempExp": "", "gateway": "stripe"}
+    CARTAO_PAGO = MagicMock(status_code=201, json=lambda: {"id": "ORDE_CARTAO", "charges": [{"status": "PAID"}]})
+
+    def test_pix_com_outro_cupom_cancela_o_antigo_na_stripe_antes_de_gerar(self):
+        bd.admin_criar_cupom("VELHO", 50, 0)
+        bd.admin_criar_cupom("NOVO90", 90, 1)
+        self._pix_aberto(cupom="VELHO", valor=4.95)
+        ordem = []
+        cancel, retrieve = self._stripe()
+        with cancel as m_cancel, retrieve, patch.object(pixCode, "createPIX") as m_create:
+            m_cancel.side_effect = lambda *a, **k: ordem.append("cancelar") or {"status": "canceled"}
+            m_create.side_effect = lambda *a, **k: ordem.append("criar") or dict(self.NOVO_PIX)
+            r = self._pedir_pix(preco=0.99, coupon="NOVO90")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(ordem, ["cancelar", "criar"])
+        self.assertEqual((self._status("pi_antigo"), self._status("pi_novo")), ("cancelado", "pending"))
+
+        # O webhook do cancelamento chega depois e não devolve o cupom outra vez
+        pixCode.confirmarPagamentoWebhookStripe(
+            {"type": "payment_intent.canceled", "data": {"object": {"id": "pi_antigo", "status": "canceled"}}}
+        )
+        cupons = {c["codigo"]: c["quantidade"] for c in bd.admin_listar_cupons()}
+        self.assertEqual(cupons, {"VELHO": 1, "NOVO90": 0})
+
+    def test_pix_antigo_pago_na_hora_da_troca_ativa_e_nao_gera_outro(self):
+        bd.admin_criar_cupom("NOVO90", 90, 1)
+        self._pix_aberto()
+        consultas = [{"status": "requires_action"}, {"status": "succeeded"}]
+        with patch("pixCode_stripe.stripe.PaymentIntent.cancel", side_effect=RuntimeError("já pago")), \
+             patch("pixCode_stripe.stripe.PaymentIntent.retrieve", side_effect=consultas), \
+             patch.object(pixCode, "createPIX") as m_create:
+            r = self._pedir_pix(preco=0.99, coupon="NOVO90")
+            m_create.assert_not_called()
+        self.assertEqual(r.status_code, 400)
+        self.assertTrue(bd.getSaldoUserBD("211000001")["premium"])
+        self.assertEqual(self._status("pi_antigo"), "pago")
+
+    def test_sem_confirmacao_da_stripe_nao_gera_pix_nem_cobra_cartao(self):
+        self._pix_aberto()
+        # A consulta também falha: antes, o PIX com erro era ignorado e um segundo era gerado
+        with patch("pixCode_stripe.stripe.PaymentIntent.cancel", side_effect=RuntimeError("rede")), \
+             patch("pixCode_stripe.stripe.PaymentIntent.retrieve", side_effect=RuntimeError("rede")), \
+             patch.object(pixCode, "createPIX") as m_create, \
+             patch.object(app_module.requests, "post") as m_post:
+            self.assertEqual(self._pedir_pix().status_code, 409)
+            self.assertEqual(self._pagar_cartao().status_code, 409)
+            m_create.assert_not_called()
+            m_post.assert_not_called()
+        self.assertEqual(self._status("pi_antigo"), "pending")
+        # Nada foi cobrado no cartão, então ele não fica bloqueado
+        self.assertFalse(bd.temCartaoPendenteBD("211000001"))
+
+    def test_cartao_cancela_pix_da_stripe_antes_de_cobrar(self):
+        self._pix_aberto()
+        cancel, retrieve = self._stripe({"status": "canceled"})
+        with cancel as m_cancel, retrieve, patch.object(app_module.requests, "post") as m_post:
+            def cobrar(*args, **kwargs):
+                m_cancel.assert_called_once()
+                return self.CARTAO_PAGO
+            m_post.side_effect = cobrar
+            self.assertEqual(self._pagar_cartao().status_code, 200)
+        self.assertEqual(self._status("pi_antigo"), "cancelado")
+
+    def test_cartao_nao_cobra_se_o_pix_foi_pago_na_ultima_hora(self):
+        self._pix_aberto()
+        consultas = [{"status": "requires_action"}, {"status": "succeeded"}]
+        with patch("pixCode_stripe.stripe.PaymentIntent.cancel", side_effect=RuntimeError("já pago")), \
+             patch("pixCode_stripe.stripe.PaymentIntent.retrieve", side_effect=consultas), \
+             patch.object(app_module.requests, "post") as m_post:
+            self.assertEqual(self._pagar_cartao().status_code, 400)
+            m_post.assert_not_called()
+        self.assertTrue(bd.getSaldoUserBD("211000001")["premium"])
+
+    def test_pix_bloqueado_enquanto_ha_cartao_pendente(self):
+        ref = f"unbot-card-211000001-{int(time.time())}-abc123"
+        self.assertEqual(bd.reservarPedidoCartaoBD("211000001", 9.9, ref)[1], "ok")
+        with patch.object(pixCode, "createPIX") as m_create:
+            self.assertEqual(self._pedir_pix().status_code, 409)
+            m_create.assert_not_called()
+
+    def test_cartao_enviado_enquanto_o_pix_era_criado_invalida_o_pix(self):
+        def criar(*args, **kwargs):
+            bd.reservarPedidoCartaoBD("211000001", 9.9, f"unbot-card-211000001-{int(time.time())}-abc123")
+            return dict(self.NOVO_PIX)
+
+        cancel, retrieve = self._stripe({"status": "canceled"})
+        with cancel as m_cancel, retrieve, patch.object(pixCode, "createPIX", side_effect=criar):
+            self.assertEqual(self._pedir_pix().status_code, 409)
+            m_cancel.assert_called_once()
+        self.assertEqual(self._status("pi_novo"), "cancelado")
+
+    def test_pix_expirado_na_stripe_sem_qrcode_nao_e_reaproveitado(self):
+        self._pix_aberto()
+        expirado = {"id": "pi_antigo", "status": "requires_payment_method", "next_action": None}
+        with patch("pixCode_stripe.stripe.PaymentIntent.retrieve", return_value=expirado), \
+             patch.object(pixCode, "createPIX", return_value=dict(self.NOVO_PIX)):
+            r = self._pedir_pix()
+        self.assertEqual(r.get_json()["id"], "pi_novo")
+        self.assertEqual(self._status("pi_antigo"), "cancelado")
+
+    def test_pagamento_em_dobro_registra_evento(self):
+        self._pix_aberto("pi_1")
+        with patch.object(pixCode, "registrar_evento") as m_evento:
+            self.assertTrue(pixCode.pedidoPago(order_id="pi_1"))
+            self.assertNotIn("pago_em_duplicidade", [c.args[1] for c in m_evento.call_args_list])
+
+            self._pix_aberto("pi_2")
+            self.assertTrue(pixCode.pedidoPago(order_id="pi_2"))
+            self.assertIn("pago_em_duplicidade", [c.args[1] for c in m_evento.call_args_list])
+
+
 if __name__ == "__main__":
     unittest.main()

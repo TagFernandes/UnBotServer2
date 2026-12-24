@@ -1377,6 +1377,61 @@ def _reconciliar_pix_pendentes_usuario(user: str) -> dict:
     return {"ja_pago": False, "ativos": ativos, "erros": erros}
 
 
+def _cancelar_pix_stripe_abertos(user: str) -> str:
+    """Cancela na Stripe os PIX em aberto do usuário, para um novo pagamento não ser cobrado em dobro.
+
+    Retorna "ok" (nenhum continua pagável), "pago" (um já estava pago e o Premium foi ativado)
+    ou "erro" (a Stripe não confirmou: não se pode cobrar de novo). Ignora os do PagBank.
+    """
+    for pedido in getPixPendentesUsuarioBD(user):
+        pix_id = pedido["pixID"]
+        if (pedido.get("gateway") or inferirGatewayPedido(pix_id)) != "stripe":
+            continue
+        resultado = pixCode.pixCode_stripe.cancelarPIX(pix_id)
+        if resultado == "pago":
+            pixCode.pixPago(pix_id, permitir_de_cancelado=True)
+            return "pago"
+        if resultado != "cancelado":
+            registrar_evento("pagamento_pix", "cancelamento_nao_confirmado", usuario=user, pix_id=pix_id)
+            return "erro"
+        # O webhook payment_intent.canceled pode chegar antes: só quem tira de 'pending' devolve o cupom
+        cancelarPixAtomicamenteBD(pix_id)
+        registrar_evento("pagamento_pix", "substituido", usuario=user, pix_id=pix_id)
+    return "ok"
+
+
+def _resposta_cartao_pendente():
+    return jsonify({
+        "message": "Seu pagamento anterior com cartão ainda está sendo confirmado. "
+                   "Aguarde alguns minutos antes de tentar de novo, para não ser cobrado duas vezes."
+    }), 409
+
+
+def _resposta_pix_nao_cancelado():
+    return jsonify({
+        "message": "Não foi possível cancelar seu PIX anterior. Nada foi cobrado agora; "
+                   "tente novamente em instantes."
+    }), 409
+
+
+def _reconciliar_cartoes_pendentes_usuario(user: str) -> bool:
+    """Atualiza com o PagBank as cobranças de cartão em aberto do usuário.
+
+    Retorna True se alguma já foi paga (ativando o Premium). As recusadas são canceladas e
+    liberam nova tentativa; as demais seguem pendentes e bloqueiam em `reservarPedidoCartaoBD`.
+    """
+    for pedido in getCartoesPendentesComOrderIdBD(user):
+        order_id = pedido["pixID"]
+        dados = pixCode.getPaymentPix(order_id, baixar_qrcode=False, gateway="pagbank")
+        status = dados.get("status") if isinstance(dados, dict) else None
+        if status == "pago":
+            pixCode.pedidoPago(pedido_id=pedido["id"], order_id=order_id)
+            return True
+        if status == "cancelado":
+            cancelarPedidoAtomicamenteBD(pedido_id=pedido["id"], order_id=order_id)
+    return False
+
+
 @app.route('/CardPaymentController', methods=['POST'])
 @jwt_required()
 def CardPaymentController():
@@ -1431,6 +1486,11 @@ def CardPaymentController():
         registrar_evento("pagamento_cartao", "ja_premium_via_pix", usuario=user)
         return jsonify({"message": "Usuário já possui acesso Premium"}), 400
 
+    # O mesmo para uma cobrança de cartão anterior que tenha ficado em análise
+    if _reconciliar_cartoes_pendentes_usuario(user):
+        registrar_evento("pagamento_cartao", "ja_premium", usuario=user)
+        return jsonify({"message": "Usuário já possui acesso Premium"}), 400
+
     precoClienteCentavos = int(round(float(precoCliente) * 100))
 
     if coupon:
@@ -1479,15 +1539,38 @@ def CardPaymentController():
 
     reference_id = f"unbot-card-{user}-{int(time.time())}-{uuid.uuid4().hex[:6]}"
     try:
-        pedido_id = adicionarPedidoBD(
-            "card", user, ValorCobranca / 100, status="pending",
-            pixID="", numBots="premium", cupom=coupon, reference_id=reference_id,
-            gateway="pagbank",
-        )
+        pedido_id, motivo = reservarPedidoCartaoBD(user, ValorCobranca / 100, reference_id, cupom=coupon)
     except Exception:
         if cupom_reservado:
             devolverCupomBD(coupon)
         raise
+
+    if pedido_id is None:
+        if cupom_reservado:
+            devolverCupomBD(coupon)
+        if motivo == "ja_premium":
+            registrar_evento("pagamento_cartao", "ja_premium", usuario=user)
+            return jsonify({"message": "Usuário já possui acesso Premium"}), 400
+        logger.info(
+            "CardPaymentController bloqueou nova cobrança para %s: já existe cartão pendente",
+            user, extra={"componente": "pagamento", "usuario": user},
+        )
+        registrar_evento("pagamento_cartao", "bloqueado_cartao_pendente", usuario=user)
+        return _resposta_cartao_pendente()
+
+    # Com o cartão já reservado (o que bloqueia novos PIX), invalida o PIX aberto antes de cobrar
+    try:
+        cancelamento = _cancelar_pix_stripe_abertos(user)
+    except Exception:
+        cancelarPedidoAtomicamenteBD(pedido_id=pedido_id)
+        raise
+    if cancelamento != "ok":
+        cancelarPedidoAtomicamenteBD(pedido_id=pedido_id)
+        if cancelamento == "pago":
+            registrar_evento("pagamento_cartao", "ja_premium_via_pix", usuario=user)
+            return jsonify({"message": "Usuário já possui acesso Premium"}), 400
+        registrar_evento("pagamento_cartao", "bloqueado_pix_nao_cancelado", usuario=user)
+        return _resposta_pix_nao_cancelado()
 
     url = f'{BASE_URL}/orders'
     headers = {
@@ -1605,6 +1688,7 @@ def CardPaymentController():
                     registrar_evento("pagamento_cartao", "erro_ativacao_premium", usuario=user)
                     return jsonify({"message": "Pagamento recebido, mas houve falha ao ativar seu plano. Contate o suporte."}), 500
                 registrar_evento("pagamento_cartao", "pago", usuario=user, valor=ValorCobranca / 100)
+                pixCode.registrarSePagoEmDuplicidade(res_ativacao, "pagamento_cartao", order_id_card)
                 return jsonify({"message": "Pagamento realizado com sucesso"}), 200
 
             elif status_charge in ('DECLINED', 'CANCELED'):
@@ -1652,7 +1736,7 @@ def CardPaymentController():
         registrar_evento("pagamento_cartao", "timeout_rede")
         return jsonify({"message": "Erro ao processar a solicitação"}), 500
     except Exception as e:
-        cancelarPedidoAtomicamenteBD(pedido_id=pedido_id)
+        # A cobrança pode ter ocorrido: o pedido segue 'pending' para o webhook ou a varredura resolverem
         logger.exception(
             "Erro no endpoint de compra com cartão para %s (%s): %s", user, type(e).__name__, e,
             extra={"componente": "pagamento", "usuario": user},
@@ -1715,6 +1799,10 @@ def PixPaymentController():
         registrar_evento("pagamento_pix", "ja_premium_via_pix", usuario=user)
         return jsonify({"message": "Usuário já possui acesso Premium"}), 400
 
+    if _reconciliar_cartoes_pendentes_usuario(user):
+        registrar_evento("pagamento_pix", "ja_premium", usuario=user)
+        return jsonify({"message": "Usuário já possui acesso Premium"}), 400
+
     precoClienteCentavos = int(round(float(precoCliente) * 100))
 
     if coupon:
@@ -1748,7 +1836,13 @@ def PixPaymentController():
         registrar_evento("pagamento_pix", "divergencia_preco")
         return jsonify({"message": "Erro ao consultar valor do item, recarregue a página"}), 402
 
-    # Se já existe um PIX aberto e válido: reaproveita se mesmo valor/cupom, senão bloqueia
+    # Cartão em análise ou sem resposta pode ter sido cobrado: não oferece um PIX ao mesmo tempo
+    if temCartaoPendenteBD(user):
+        registrar_evento("pagamento_pix", "bloqueado_cartao_pendente", usuario=user)
+        return _resposta_cartao_pendente()
+
+    # PIX aberto e válido: reaproveita se mesmo valor/cupom. Senão, o da Stripe é cancelado e
+    # substituído; o do PagBank, que não oferece cancelamento, bloqueia até expirar.
     if rec_pix["ativos"]:
         pedido_ativo, dados_ativo = rec_pix["ativos"][0]
         valor_ativo_centavos = int(round(float(pedido_ativo["value"]) * 100))
@@ -1772,15 +1866,29 @@ def PixPaymentController():
             registrar_evento("pagamento_pix", "reaproveitado", usuario=user, pix_id=pedido_ativo["pixID"])
             return jsonify(reaproveitado), 200
 
-        logger.info(
-            "PixPaymentController bloqueou novo PIX para %s: já existe PIX aberto %s com valor/cupom diferente",
-            user, pedido_ativo["pixID"],
-            extra={"componente": "pagamento", "pix_id": pedido_ativo["pixID"], "usuario": user},
+        pagbank_aberto = next(
+            (p["pixID"] for p, _ in rec_pix["ativos"]
+             if (p.get("gateway") or inferirGatewayPedido(p["pixID"])) != "stripe"),
+            None,
         )
-        registrar_evento("pagamento_pix", "bloqueado_pix_aberto", usuario=user)
-        return jsonify({
-            "message": "Você já possui um PIX em aberto. Conclua o pagamento pendente ou aguarde a expiração para gerar outro."
-        }), 409
+        if pagbank_aberto:
+            logger.info(
+                "PixPaymentController bloqueou novo PIX para %s: já existe PIX aberto %s com valor/cupom diferente",
+                user, pagbank_aberto,
+                extra={"componente": "pagamento", "pix_id": pagbank_aberto, "usuario": user},
+            )
+            registrar_evento("pagamento_pix", "bloqueado_pix_aberto", usuario=user)
+            return jsonify({
+                "message": "Você já possui um PIX em aberto. Conclua o pagamento pendente ou aguarde a expiração para gerar outro."
+            }), 409
+
+    # Inclui os PIX cuja consulta falhou acima: sem confirmação da Stripe, não gera outro
+    cancelamento = _cancelar_pix_stripe_abertos(user)
+    if cancelamento == "pago":
+        registrar_evento("pagamento_pix", "ja_premium_via_pix", usuario=user)
+        return jsonify({"message": "Usuário já possui acesso Premium"}), 400
+    if cancelamento != "ok":
+        return _resposta_pix_nao_cancelado()
 
     # Reserva cupom atomicamente antes de gerar o PIX; devolve se o gateway falhar ou o PIX expirar
     cupom_reservado = False
@@ -1826,6 +1934,15 @@ def PixPaymentController():
         if cupom_reservado:
             devolverCupomBD(coupon)
         raise
+
+    # Um cartão pode ter sido enviado enquanto o PIX era criado: com o pedido já gravado, ou o
+    # cartão enxerga este PIX, ou este PIX enxerga o cartão
+    if temCartaoPendenteBD(user):
+        _cancelar_pix_stripe_abertos(user)
+        if gateway_usado != "stripe":
+            cancelarPixAtomicamenteBD(orderID)  # o código não chegou a ser mostrado ao aluno
+        registrar_evento("pagamento_pix", "bloqueado_cartao_pendente", usuario=user)
+        return _resposta_cartao_pendente()
 
     registrar_evento("pagamento_pix", "gerado", usuario=user, pix_id=str(orderID), valor=ValorCobranca / 100)
     return jsonify(pix), 200

@@ -1070,6 +1070,89 @@ def getPixPendentesUsuarioBD(matricula: str) -> list:
     return [_row_para_pedido(r) for r in rows]
 
 
+# Cartão sem resposta do PagBank (timeout, 5xx): não há order_id para consultar, só o webhook
+# resolve. Por este tempo o aluno não pode tentar de novo, pois a cobrança pode ter ocorrido.
+CARTAO_SEM_RESPOSTA_BLOQUEIO_SEGUNDOS = 30 * 60
+
+
+def _cartao_pendente_bloqueia(pedido) -> bool:
+    """Com order_id, bloqueia até haver um desfecho; sem order_id, só durante a espera pelo webhook."""
+    if pedido["pixID"]:
+        return True
+    try:
+        # reference_id: unbot-card-<matrícula>-<unix>-<aleatório>
+        criado_em = int(str(pedido["reference_id"]).rsplit("-", 2)[1])
+    except (IndexError, ValueError):
+        return False
+    return time.time() - criado_em < CARTAO_SEM_RESPOSTA_BLOQUEIO_SEGUNDOS
+
+
+def _tem_cartao_pendente(conn, matricula: str) -> bool:
+    pendentes = conn.execute(
+        "SELECT pixID, reference_id FROM pedidos WHERE type = 'card' AND user = ? AND status = 'pending'",
+        (matricula,),
+    ).fetchall()
+    return any(_cartao_pendente_bloqueia(p) for p in pendentes)
+
+
+def temCartaoPendenteBD(matricula: str) -> bool:
+    """Há cobrança de cartão sem desfecho que impede outro pagamento do usuário?"""
+    matricula_str = str(matricula or "").strip()
+    with monitorar_dependencia("sqlite", "temCartaoPendenteBD", usuario=matricula_str):
+        with _conectar_sqlite() as conn:
+            return _tem_cartao_pendente(conn, matricula_str)
+
+
+def getCartoesPendentesComOrderIdBD(matricula: str) -> list:
+    """Cobranças de cartão ainda pendentes de um usuário que podem ser consultadas no PagBank."""
+    matricula_str = str(matricula or "").strip()
+    with monitorar_dependencia("sqlite", "getCartoesPendentesComOrderIdBD", usuario=matricula_str):
+        with _conectar_sqlite() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, type, user, value, pixID, status, numBots, cupom, reference_id, gateway
+                FROM pedidos
+                WHERE type = 'card' AND user = ? AND status = 'pending' AND pixID != ''
+                """,
+                (matricula_str,),
+            ).fetchall()
+    return [_row_para_pedido(r) for r in rows]
+
+
+def reservarPedidoCartaoBD(matricula: str, valor: float, reference_id: str, cupom: str = "") -> tuple:
+    """Registra a tentativa de cartão antes da cobrança, no máximo uma em aberto por usuário.
+
+    Conferir e gravar na MESMA transação impede que dois envios simultâneos cobrem duas vezes.
+    Retorna (pedido_id, "ok"), (None, "ja_premium") ou (None, "cartao_pendente").
+    """
+    matricula_str = str(matricula).strip()
+    pedido_id = _novo_id()
+    with monitorar_dependencia("sqlite", "reservarPedidoCartaoBD", usuario=matricula_str):
+        with _conectar_sqlite(transacao_escrita=True) as conn:
+            saldo = conn.execute(
+                "SELECT premium FROM saldos WHERE matricula = ?", (matricula_str,)
+            ).fetchone()
+            if saldo is not None and bool(saldo["premium"]):
+                return (None, "ja_premium")
+
+            if _tem_cartao_pendente(conn, matricula_str):
+                return (None, "cartao_pendente")
+
+            conn.execute(
+                """
+                INSERT INTO pedidos (id, type, user, value, pixID, status, numBots, cupom, reference_id, gateway)
+                VALUES (?, 'card', ?, ?, '', 'pending', 'premium', ?, ?, 'pagbank')
+                """,
+                (pedido_id, matricula_str, float(valor), str(cupom or "").strip().upper(), str(reference_id)),
+            )
+
+    logger.info(
+        "DataBase: Pedido de cartão reservado com sucesso id: %s", pedido_id,
+        extra={"componente": "sqlite", "pedido_id": pedido_id, "usuario": matricula_str, "valor": valor},
+    )
+    return (pedido_id, "ok")
+
+
 def getPedidoPixPorIdBD(pix_id: str):
     """Busca um único pedido PIX pelo pixID (usado por webhook, /PixGetData e admin)."""
     pix_id_str = normalizarPixID(pix_id)
@@ -1333,6 +1416,17 @@ def confirmarEAtivarPremiumPedidoBD(
                     (cupom_pedido,),
                 )
 
+            # Já era Premium por outro pagamento (value > 0 exclui cupom de 100%): foi cobrado em dobro
+            em_duplicidade = conn.execute(
+                """
+                SELECT 1 FROM saldos s JOIN pedidos p ON p.user = s.matricula
+                WHERE s.matricula = ? AND s.premium = 1
+                  AND p.id != ? AND LOWER(p.status) IN ('pago', 'paid') AND p.value > 0
+                LIMIT 1
+                """,
+                (usuario, pedido_id_real),
+            ).fetchone() is not None
+
             cur_saldo = conn.execute(
                 "UPDATE saldos SET premium = 1 WHERE matricula = ?",
                 (usuario,),
@@ -1362,7 +1456,10 @@ def confirmarEAtivarPremiumPedidoBD(
         identificador_log, tipo_pedido, novo_status, usuario,
         extra={"componente": "sqlite", "pix_id": identificador_log, "usuario": usuario, "status": novo_status},
     )
-    return {"ok": True, "motivo": "ok", "user": usuario, "type": tipo_pedido, "pedido_id": pedido_id_real}
+    return {
+        "ok": True, "motivo": "ok", "user": usuario, "type": tipo_pedido, "pedido_id": pedido_id_real,
+        "em_duplicidade": em_duplicidade,
+    }
 
 
 def confirmarEAtivarPremiumPixBD(ID, permitir_de_cancelado: bool = False) -> dict:

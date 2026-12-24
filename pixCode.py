@@ -18,6 +18,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import os
 import random
 import time
@@ -668,6 +669,15 @@ def _confirmar_e_ativar(funcao, evento: str, identificador: str, *args, **kwargs
     return resultado
 
 
+def registrarSePagoEmDuplicidade(resultado: dict, evento: str, identificador: str):
+    """Avisa quando o aluno pagou de novo já sendo Premium por outro pagamento (caso de reembolso)."""
+    if resultado.get("ok") and resultado.get("em_duplicidade"):
+        registrar_evento(
+            evento, "pago_em_duplicidade", nivel=logging.ERROR,
+            usuario=resultado.get("user"), pix_id=identificador,
+        )
+
+
 def pedidoPago(pedido_id=None, order_id=None, reference_id=None, permitir_de_cancelado: bool = False):
     """Marca o pedido (PIX ou Cartão) como pago e ativa Premium na MESMA transação do SQLite."""
     identificador = str(order_id or reference_id or pedido_id or "")
@@ -696,6 +706,7 @@ def pedidoPago(pedido_id=None, order_id=None, reference_id=None, permitir_de_can
     user = resultado.get("user")
     evento = "pagamento_cartao" if resultado.get("type") == "card" else "pagamento_pix"
     registrar_evento(evento, "pago", usuario=user, pix_id=identificador)
+    registrarSePagoEmDuplicidade(resultado, evento, identificador)
     return True
 
 
@@ -723,6 +734,7 @@ def pixPago(pix_id, permitir_de_cancelado: bool = False):
 
     user = resultado.get("user")
     registrar_evento("pagamento_pix", "pago", usuario=user, pix_id=str(pix_id))
+    registrarSePagoEmDuplicidade(resultado, "pagamento_pix", str(pix_id))
     return True
 
 

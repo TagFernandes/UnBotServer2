@@ -299,4 +299,7 @@ Centraliza logs estruturados (stdout + arquivo rotativo em `logs/unbot-server.lo
 3. **Compra de Créditos / Premium:**
    * Usuário inicia compra via PIX (`/PixPaymentController`) ou Cartão (`/CardPaymentController`).
    * Para PIX, `pixCode.py` gera a cobrança no gateway ativo (`PAGBANK` ou `STRIPE`) e confirma via webhook + varredura periódica de redundância.
+   * Para cartão, cada usuário tem no máximo uma cobrança em aberto: uma nova tentativa é recusada (HTTP 409) até o PagBank aprovar ou recusar a anterior, ou por 30 minutos se ele não respondeu.
+   * Cada usuário tem no máximo um pagamento pagável: um PIX aberto na Stripe é cancelado antes de gerar outro (valor ou cupom diferente) ou de cobrar um cartão. Se a Stripe não confirmar o cancelamento, nada novo é cobrado. O PagBank não oferece esse cancelamento: um PIX aberto nele bloqueia outro PIX até expirar, mas não o cartão. Com cartão em aberto, nenhum PIX é gerado.
+   * Se ainda assim alguém pagar de novo já sendo Premium por outro pagamento, o evento `pago_em_duplicidade` registra o caso para reembolso.
    * Ao confirmar, `bd.py` ativa o status Premium / credita os bots atomicamente no SQLite.

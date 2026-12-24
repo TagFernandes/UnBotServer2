@@ -80,6 +80,11 @@ def _traduzir_status(intent: dict, tolerancia_expiracao: int = 0) -> str:
     if not expira_em:
         expira_em = ((intent.get("payment_method_options") or {}).get("pix") or {}).get("expires_at")
 
+    # O PIX é confirmado já na criação: voltar a requires_payment_method sem QR Code é a
+    # tentativa encerrada (expirada ou recusada), e não um PIX que ainda possa ser pago
+    if status == "requires_payment_method" and not intent.get("next_action"):
+        return "cancelado"
+
     if status in ("requires_payment_method", "requires_action") and expira_em:
         limite = int(expira_em) + max(0, int(tolerancia_expiracao))
         if limite < int(time.time()):
@@ -301,6 +306,40 @@ def getPaymentPix(ID, baixar_qrcode: bool = True, tolerancia_expiracao: int = 0)
         "status_stripe": intent.get("status"),
         "gateway": "stripe",
     }
+
+
+# ---------------------------------------------------------------------------
+# Cancelamento
+# ---------------------------------------------------------------------------
+def cancelarPIX(ID) -> str:
+    """Cancela na Stripe um PIX ainda não pago, para que o QR Code não possa mais ser pago.
+
+    Retorna 'cancelado', 'pago' (não há mais o que cancelar) ou 'erro' quando a Stripe não
+    confirmou nenhum dos dois: nesse caso o PIX pode continuar válido.
+    """
+    chave = get_secret_key()
+    pix_id = str(ID)
+    if not chave:
+        logger.error(
+            "Cancelamento de PIX na Stripe sem STRIPE_SECRET_KEY configurada",
+            extra={"componente": "stripe", "pix_id": pix_id},
+        )
+        return "erro"
+
+    try:
+        with monitorar_dependencia("stripe", "cancelar_pix", pix_id=pix_id):
+            intent = _para_dict(stripe.PaymentIntent.cancel(pix_id, api_key=chave))
+    except Exception as erro:
+        # Já pago, já cancelado ou falha de rede: quem decide é o estado atual do PaymentIntent
+        logger.warning(
+            "Stripe não cancelou o PIX %s (%s): %s — consultando o estado atual",
+            pix_id, type(erro).__name__, erro,
+            extra={"componente": "stripe", "etapa": "cancelar_pix", "pix_id": pix_id},
+        )
+        consulta = getPaymentPix(pix_id, baixar_qrcode=False)
+        intent = {"status": consulta.get("status_stripe")} if isinstance(consulta, dict) else {}
+
+    return {"succeeded": "pago", "canceled": "cancelado"}.get(intent.get("status"), "erro")
 
 
 # ---------------------------------------------------------------------------
